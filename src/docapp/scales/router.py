@@ -73,7 +73,7 @@ def _render(
 
 @router.get("", response_class=HTMLResponse)
 def scales_page(request: Request):
-    """Пустая форма: четыре галочки и справочный блок."""
+    """Пустая форма: галочки шкал и справочный блок."""
     user = _page_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
