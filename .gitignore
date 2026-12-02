@@ -44,3 +44,8 @@ REVISION
 # Персональные данные сотрудников (списки, табельные номера) — не коммитить
 workers.*
 docapp_credentials.csv
+
+# Артефакты прогонов проверок
+.coverage
+coverage.xml
+htmlcov/

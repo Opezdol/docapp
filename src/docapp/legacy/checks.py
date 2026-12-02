@@ -18,7 +18,48 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from docapp.core.db import SCHEMA_TABLE, declared_tables, shape_problems
-from docapp.legacy.importer import find_orphans
+
+#: Колонки, которые ссылаются на `employees`, — по ним ищутся сироты.
+EMPLOYEE_REFERENCES: tuple[tuple[str, str], ...] = (
+    ("anesthesia", "doctor_id"),
+    ("anesthesia", "nurse_id"),
+    ("active_nurse", "doctor_id"),
+    ("active_nurse", "nurse_id"),
+    ("needs_requests", "author_id"),
+    ("needs_closures", "closed_by"),
+    ("duty_reports", "doctor_id"),
+    ("wiki_sources", "uploaded_by"),
+    ("wiki_articles", "created_by"),
+    ("wiki_revisions", "edited_by"),
+    ("wiki_messages", "employee_id"),
+    ("signatures", "employee_id"),
+)
+
+
+def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)
+    ).fetchone()
+    return row is not None
+
+
+def find_orphans(conn: sqlite3.Connection) -> dict[str, list[int]]:
+    """Ссылки на сотрудников, которых нет в `employees` (по целевым таблицам)."""
+    employees = {r["id"] for r in conn.execute("SELECT id FROM employees").fetchall()}
+    orphans: dict[str, list[int]] = {}
+    for table, column in EMPLOYEE_REFERENCES:
+        if not _table_exists(conn, table):
+            continue
+        ids = {
+            r[0]
+            for r in conn.execute(
+                f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL"
+            ).fetchall()
+        }
+        missing = sorted(ids - employees)
+        if missing:
+            orphans[f"{table}.{column}"] = missing
+    return orphans
 
 
 def _registry() -> tuple[tuple[str, int, tuple[str, ...]], ...]:

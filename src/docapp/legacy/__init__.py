@@ -1,24 +1,11 @@
-"""Перенос данных с прежних баз на единую и проверка результата (шаг 4b, ADR-0016).
+"""Проверка единой БД после переезда с прежних баз (шаг 4b, ADR-0016).
 
-Одноразовый инструмент, а не рабочий модуль приложения: он читает четыре прежние
-базы и складывает их в `data/docapp.db`. Запуск — только на копиях прежних баз
-(`docapp import-legacy --core … --needs … --wiki … --duty …`), проверка результата —
-`docapp check`.
+От одноразового переносчика (`legacy/importer.py`, удалён 02.12.2026) здесь
+осталась только проверка: она нужна и дальше — `docapp check` показывает
+счётчики, версии схем, форму таблиц и сирот при каждой инвентаризации прода.
+Сам перенос выполнен 27.09.2026; повторять его нечем и не нужно.
 """
 
-from docapp.legacy.checks import CheckReport, check
-from docapp.legacy.importer import (
-    ImportReport,
-    LegacyImportError,
-    find_orphans,
-    import_legacy,
-)
+from docapp.legacy.checks import CheckReport, check, find_orphans
 
-__all__ = [
-    "CheckReport",
-    "ImportReport",
-    "LegacyImportError",
-    "check",
-    "find_orphans",
-    "import_legacy",
-]
+__all__ = ["CheckReport", "check", "find_orphans"]
