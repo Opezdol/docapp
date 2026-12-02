@@ -38,8 +38,11 @@ class Item:
     """Пункт шкалы.
 
     `points` идёт параллельно `options`: баллы за каждый вариант ответа.
-    `shared` помечает пункт, который берётся из общего поля и показывается
-    один раз — сейчас это «Пол» в STOP-BANG и Apfel.
+    `shared` помечает пункт, который берётся из общего поля: сейчас это «Пол»
+    в STOP-BANG и Apfel — одно поле питает обе шкалы.
+    `field` — имя поля в форме, если оно отличается от `key`: у Apfel общий
+    «Пол» лежит в отдельном поле `sex_apfel`, чтобы две группы радиокнопок на
+    одной странице не слились в одну (ТЗ §4).
     """
 
     key: str
@@ -48,6 +51,11 @@ class Item:
     points: tuple[int, ...]
     shared: bool = False
     hint: str = ""
+    field: str = ""
+
+
+#: Общие поля: пункт с `shared=True` берёт ответ из любого поля своей группы.
+SHARED_FIELDS: dict[str, tuple[str, ...]] = {"sex": ("sex", "sex_apfel")}
 
 
 @dataclass(frozen=True)
@@ -122,7 +130,7 @@ APFEL = Scale(
     title="Apfel",
     stage="до анестезии",
     items=(
-        Item("sex", "Пол", SEX, (0, 1), shared=True),
+        Item("sex", "Пол", SEX, (0, 1), shared=True, field="sex_apfel"),
         Item("non_smoker", "Не курит", YES_NO, (0, 1)),
         Item("history", "ПОТР или укачивание в анамнезе", YES_NO, (0, 1)),
         Item("opioids", "Планируются послеоперационные опиоиды", YES_NO, (0, 1)),
@@ -259,7 +267,6 @@ class RenderedItem:
     item: Item
     value: int | None
     points: int
-    derived: bool = False
 
 
 @dataclass(frozen=True)
@@ -278,9 +285,8 @@ def selected_keys(values: Sequence[str]) -> tuple[str, ...]:
     return tuple(scale.key for scale in SCALES if scale.key in wanted)
 
 
-def answer(item: Item, raw: Mapping[str, str]) -> int | None:
-    """Ответ пункта из формы; None — не заполнено (считается нулём)."""
-    text = raw.get(item.key)
+def _answer_of(text: str | None, item: Item) -> int | None:
+    """Значение варианта ответа; None — пусто или чужое значение."""
     if text is None or text == "":
         return None
     try:
@@ -289,6 +295,26 @@ def answer(item: Item, raw: Mapping[str, str]) -> int | None:
         return None
     if any(option.value == value for option in item.options):
         return value
+    return None
+
+
+def answer(item: Item, raw: Mapping[str, str]) -> int | None:
+    """Ответ пункта из формы; None — не заполнено (считается нулём).
+
+    Общий пункт («Пол») читается из своего поля, а если оно пусто — из
+    остальных полей той же группы: на странице поле одно, а питает оно обе
+    шкалы (ТЗ §4).
+    """
+    own = item.field or item.key
+    value = _answer_of(raw.get(own), item)
+    if value is not None or not item.shared:
+        return value
+    for name in SHARED_FIELDS.get(item.key, ()):
+        if name == own:
+            continue
+        value = _answer_of(raw.get(name), item)
+        if value is not None:
+            return value
     return None
 
 
@@ -315,11 +341,9 @@ def plan(
 ) -> tuple[RenderedScale, ...]:
     """Разложить выбранные шкалы для страницы: пункты, баллы и результат.
 
-    Общий пункт «Пол» показывается один раз — в первой выбранной шкале, которой
-    он нужен; во второй он помечается `derived` и выводится строкой «учтено»
-    (ТЗ §4: одно поле питает оба пункта).
+    Общий пункт («Пол») показан в каждой шкале, которой он нужен, но ответ
+    берётся из одного поля: введённое в одной шкале читает и вторая (ТЗ §4).
     """
-    shown: set[str] = set()
     rendered: list[RenderedScale] = []
     for key in selected_keys(keys):
         scale = SCALE_BY_KEY[key]
@@ -328,10 +352,7 @@ def plan(
         for item in scale.items:
             value = answer(item, raw)
             points = points_for(item, value)
-            derived = item.shared and item.key in shown
-            items.append(RenderedItem(item, value, points, derived))
-            if item.shared:
-                shown.add(item.key)
+            items.append(RenderedItem(item, value, points))
             total += points
         rendered.append(
             RenderedScale(

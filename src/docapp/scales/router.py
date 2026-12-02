@@ -49,15 +49,24 @@ def _render(
     selected: tuple[str, ...],
     answers: dict[str, str],
 ) -> HTMLResponse:
-    """Отрисовать страницу: галочки, пункты выбранных шкал и результат."""
+    """Отрисовать страницу: галочки, пункты всех шкал и результат выбранных.
+
+    Пункты рисуются у ВСЕХ шкал: страница показывает их без запроса к серверу,
+    как только отмечена галочка (scales.css), поэтому тело обязано уже быть в
+    разметке. Результат считается только по отмеченным.
+    """
+    scales = _scales(request)
+    panels = calc.plan(tuple(scale.key for scale in scales), answers)
+    results = tuple(panel for panel in panels if panel.scale.key in selected)
     return TEMPLATES.TemplateResponse(
         request,
         "scales.html",
         {
             "user": user,
-            "scales": _scales(request),
+            "scales": scales,
             "selected": list(selected),
-            "results": calc.plan(selected, answers),
+            "panels": panels,
+            "results": results,
         },
     )
 

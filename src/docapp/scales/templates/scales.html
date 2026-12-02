@@ -10,19 +10,6 @@
 
 <form method="post" action="/scales" class="scales-form">
 
-  <div class="card">
-    <h2>Какие шкалы считаем</h2>
-    <div class="scales-picker">
-      {% for scale in scales %}
-      <label class="scales-pick">
-        <input type="checkbox" name="scales" value="{{ scale.key }}" {% if scale.key in selected %}checked{% endif %}>
-        <span class="scales-pick-title">{{ scale.title }}</span>
-        <small>{{ scale.stage }}</small>
-      </label>
-      {% endfor %}
-    </div>
-  </div>
-
   {% if results %}
   <div class="card scales-summary">
     <h2>Результат</h2>
@@ -35,33 +22,37 @@
   </div>
   {% else %}
   <div class="card">
-    <p class="hint">Отметьте хотя бы одну шкалу — ниже появятся её пункты.</p>
+    <p class="hint">Отметьте шкалу — её пункты появятся сразу. Отметку сняли — пункты скрылись.</p>
   </div>
   {% endif %}
 
-  {% for r in results %}
+  {% for r in panels %}
   <div class="card scales-scale">
-    <h2>{{ r.scale.title }} <small>{{ r.scale.stage }}</small></h2>
-    {% for ri in r.items %}
-      {% if ri.derived %}
-      <p class="scales-derived">Пол — учтено из общего поля выше: {{ ri.points }} из 1</p>
-      {% else %}
-      <fieldset class="scales-item">
+    <input type="checkbox" class="scales-toggle" id="pick-{{ r.scale.key }}"
+           name="scales" value="{{ r.scale.key }}" {% if r.scale.key in selected %}checked{% endif %}>
+    <label class="scales-pick" for="pick-{{ r.scale.key }}">
+      <span class="scales-pick-title">{{ r.scale.title }}</span>
+      <small>{{ r.scale.stage }}</small>
+    </label>
+
+    <div class="scales-body">
+      {% for ri in r.items %}
+      <fieldset class="scales-item{% if ri.item.field %} scales-field-{{ ri.item.field }}{% endif %}">
         <legend>{{ ri.item.label }}{% if ri.item.hint %} <small>{{ ri.item.hint }}</small>{% endif %}</legend>
         {% for option in ri.item.options %}
         <label class="scales-option">
-          <input type="radio" name="{{ ri.item.key }}" value="{{ option.value }}" {% if ri.value == option.value %}checked{% endif %}>
+          <input type="radio" name="{{ ri.item.field or ri.item.key }}" value="{{ option.value }}" {% if ri.value == option.value %}checked{% endif %}>
           <span>{{ option.label }}</span>
         </label>
         {% endfor %}
       </fieldset>
-      {% endif %}
-    {% endfor %}
+      {% endfor %}
+    </div>
   </div>
   {% endfor %}
 
   <div class="card scales-actions">
-    <button type="submit" class="scales-submit">{% if results %}Пересчитать{% else %}Показать пункты{% endif %}</button>
+    <button type="submit" class="scales-submit">Посчитать</button>
     <a class="scales-reset" href="/scales">Сбросить</a>
   </div>
 
@@ -98,7 +89,7 @@
   <ul>
     <li>Шкала Aldrete повторяется в динамике, и перевод разрешает последняя оценка — здесь считается один срез.</li>
     <li>Незаполненный пункт считается нулевым. В STOP-BANG и Apfel это занижает риск, в Aldrete — занижает готовность к переводу.</li>
-    <li>ASA, El-Ganzouri, Caprini, индекс Lee и P-POSSUM считаются в больничной системе — здесь их нет.</li>
+    <li>ASA, El-Ganzouri, Caprini и индекс Lee считаются в больничной системе — здесь их нет.</li>
     <li>Ничего не сохраняется: закрыли страницу — расчёт пропал. Это решение, а не недоделка (ADR-0028).</li>
   </ul>
 </details>

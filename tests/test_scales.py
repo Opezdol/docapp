@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
+import docapp.web
 from docapp.auth.passwords import hash_password
 from docapp.domain.employee import DOCTOR, EDITOR, HEAD, HEAD_NURSE, NURSE, Employee
 from docapp.modules import MODULES
@@ -283,18 +286,43 @@ class TestPage:
             "/scales", data={"scales": ["stop_bang", "apfel"], "sex": "1"}
         )
         assert response.status_code == 200
-        # группа радиокнопок «Пол» одна: в шапке группы написано один раз
-        assert response.text.count("<legend>Пол") == 1
-        assert "учтено из общего поля" in response.text
         # женщина: 0 баллов STOP-BANG, 1 балл Apfel — из одного ответа
         assert "0 из 8 — низкий риск СОАС" in response.text
         assert "1 из 4 — риск ПОТР около 21%" in response.text
+
+    def test_sex_group_is_hidden_by_css_not_removed(self):
+        """Пункты рисуются у всех шкал сразу, поэтому второе поле «Пол» прячет CSS."""
+        css = (
+            Path(docapp.web.__file__).resolve().parent / "static" / "scales.css"
+        ).read_text(encoding="utf-8")
+        assert ":has(#pick-stop_bang:checked) .scales-field-sex_apfel" in css
+
+    def test_sex_answer_crosses_scales(self):
+        """Ответ из поля одной шкалы читает и вторая — в любую сторону."""
+        assert calc.plan(("stop_bang",), {"sex_apfel": "0"})[0].points == 1
+        assert calc.plan(("apfel",), {"sex": "1"})[0].points == 1
+        assert calc.plan(("apfel",), {"sex_apfel": "0", "sex": "1"})[0].points == 0
 
     def test_post_without_selection_hints(self, client):
         _login(client)
         response = client.post("/scales", data={})
         assert response.status_code == 200
-        assert "Отметьте хотя бы одну шкалу" in response.text
+        assert "Отметьте шкалу" in response.text
+
+    def test_points_are_in_the_page_before_any_submit(self, client):
+        """Пункты уже в разметке: галочка показывает их без запроса к серверу."""
+        _login(client)
+        response = client.get("/scales")
+        assert 'name="snore"' in response.text
+        assert 'id="pick-stop_bang"' in response.text
+        assert "Показать пункты" not in response.text
+
+    def test_body_shown_only_for_checked_scale(self):
+        """Правило показа: соседний селектор отмеченной галочки, без JS."""
+        css = (
+            Path(docapp.web.__file__).resolve().parent / "static" / "scales.css"
+        ).read_text(encoding="utf-8")
+        assert ".scales-toggle:checked ~ .scales-body" in css
 
     def test_reset_link_present(self, client):
         _login(client)

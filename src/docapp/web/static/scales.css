@@ -1,25 +1,30 @@
 /* Шкалы: калькулятор клинических шкал (ТЗ-шкалы, ADR-0028).
    Свои классы — scales-*; общие карточки, кнопки и цвета — в style.css. */
 
-.scales-picker {
+/* Карточка шкалы — сетка из двух колонок: галочка и её подпись в первой
+   строке, пункты шкалы во второй на всю ширину. Пункты показываются СРАЗУ,
+   как только отмечена галочка (соседний селектор), и скрываются, когда
+   отметку сняли: без кнопки «Показать пункты» и без JS. */
+.scales-scale {
   display: grid;
-  gap: .5rem;
+  grid-template-columns: 1.4rem 1fr;
+  align-items: center;
+  column-gap: .6rem;
+  row-gap: .5rem;
+}
+
+.scales-toggle {
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  cursor: pointer;
 }
 
 .scales-pick {
   display: flex;
   align-items: baseline;
   gap: .6rem;
-  padding: .7rem .8rem;
-  border: 1px solid #d7dee8;
-  border-radius: .6rem;
   cursor: pointer;
-}
-
-.scales-pick input {
-  width: 1.25rem;
-  height: 1.25rem;
-  flex: none;
 }
 
 .scales-pick-title {
@@ -27,10 +32,29 @@
 }
 
 .scales-pick small,
-.scales-scale h2 small,
 .scales-item legend small {
   color: #6b7785;
   font-weight: 400;
+}
+
+.scales-body {
+  display: none;
+  grid-column: 1 / -1;
+  margin-top: .5rem;
+  padding-top: .8rem;
+  border-top: 1px solid #e6ebf2;
+}
+
+.scales-toggle:checked ~ .scales-body {
+  display: block;
+}
+
+/* Общий «Пол» спрашиваем один раз: в Apfel его поле скрыто, если взята шкала
+   STOP-BANG. Ответ всё равно питает обе шкалы — сервер читает поле-соседа
+   (calc.SHARED_FIELDS). Браузер без :has() покажет оба поля: считать будет
+   верно, но вопрос задан дважды. */
+.scales-form:has(#pick-stop_bang:checked) .scales-field-sex_apfel {
+  display: none;
 }
 
 .scales-summary {
@@ -69,11 +93,6 @@
   width: 1.2rem;
   height: 1.2rem;
   flex: none;
-}
-
-.scales-derived {
-  margin: .2rem 0 .9rem;
-  color: #6b7785;
 }
 
 .scales-actions {
