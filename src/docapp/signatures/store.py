@@ -12,12 +12,10 @@ ADR-0020): подпись — картинка, а не строка. Имя ф�
 
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 
-from docapp.core.db import Schema, open_db
+from docapp.core.db import Schema, SqliteStore
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS signatures (
@@ -57,11 +55,10 @@ def _now() -> str:
     return datetime.now().isoformat()
 
 
-class SqliteSignatureStore:
+class SqliteSignatureStore(SqliteStore):
     """Подписи сотрудников в единой БД приложения."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn: sqlite3.Connection = open_db(db_path, SCHEMA)
+    schema = SCHEMA
 
     def get(self, employee_id: int) -> Signature | None:
         """Подпись сотрудника или None, если он её ещё не загрузил."""
@@ -102,7 +99,3 @@ class SqliteSignatureStore:
         """Убрать строку подписи (файл удаляет сервис)."""
         self._conn.execute("DELETE FROM signatures WHERE employee_id = ?", (employee_id,))
         self._conn.commit()
-
-    def close(self) -> None:
-        """Закрыть соединение (тесты и завершение работы)."""
-        self._conn.close()

@@ -20,7 +20,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
-from docapp.core.db import Schema, open_db
+from docapp.core.db import Schema, SqliteStore
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS wiki_sources (
@@ -139,11 +139,6 @@ _MIGRATIONS: list[tuple[int, str, list[str]]] = [
 ]
 
 
-def _connect(db_path: str | Path) -> sqlite3.Connection:
-    """Открыть БД «Чата»: подключение, PRAGMA, схема, миграции — в core.db."""
-    return open_db(db_path, SCHEMA)
-
-
 #: Схема модуля «Чат» для общего механизма БД (core.db).
 SCHEMA = Schema(
     module="wiki",
@@ -158,26 +153,16 @@ def _next_day(day: str) -> str:
     return (date.fromisoformat(day) + timedelta(days=1)).isoformat()
 
 
-class SqliteWikiStore:
+class SqliteWikiStore(SqliteStore):
     """Источники, статьи, ревизии, связи, история QA и настройки в SQLite."""
 
+    schema = SCHEMA
+
     def __init__(self, db_path: str | Path) -> None:
+        super().__init__(db_path)
         #: Папка с БД: рядом модуль держит свои файлы — например PDF-источники,
         #: которые по ADR-0020 лежат на диске, а не в базе.
         self.db_dir = Path(db_path).parent
-        self._conn = _connect(db_path)
-
-    def close(self) -> None:
-        self._conn.close()
-
-    def checkpoint(self) -> None:
-        self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-
-    def __enter__(self) -> "SqliteWikiStore":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
 
     # ── источники ─────────────────────────────────────────────────────
 

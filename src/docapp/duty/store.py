@@ -9,9 +9,8 @@ row_factory = sqlite3.Row, check_same_thread=False (FastAPI работает в 
 
 import sqlite3
 from datetime import datetime
-from pathlib import Path
 
-from docapp.core.db import Schema, open_db
+from docapp.core.db import Schema, SqliteStore
 from docapp.duty import statuses
 
 _SCHEMA = """
@@ -44,13 +43,8 @@ _MIGRATIONS: list[tuple[int, str, list[str]]] = []
 
 
 def _now() -> str:
-    """Текущее время как ISO-строка (как в sqlite_store.py: isoformat())."""
+    """Текущее время ISO-строкой — как таймстемпы остальных хранилищ."""
     return datetime.now().isoformat()
-
-
-def _connect(db_path: str | Path) -> sqlite3.Connection:
-    """Открыть БД отчётов: подключение, PRAGMA, схема, миграции — внутри core.db."""
-    return open_db(db_path, SCHEMA)
 
 
 #: Схема модуля «Дежурства» для общего механизма БД (core.db).
@@ -62,21 +56,10 @@ SCHEMA = Schema(
 )
 
 
-class SqliteDutyStore:
+class SqliteDutyStore(SqliteStore):
     """Отчёты о дежурствах и их операции в SQLite-файле."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn = _connect(db_path)
-
-    def close_conn(self) -> None:
-        """Закрыть соединение (имя не `close` — см. замечание в needs/store.py)."""
-        self._conn.close()
-
-    def __enter__(self) -> "SqliteDutyStore":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close_conn()
+    schema = SCHEMA
 
     # ── внутренние помощники ──────────────────────────────────────────
 

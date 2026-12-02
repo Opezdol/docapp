@@ -9,11 +9,9 @@ migrate` и бэкап ходят по `MODULES` и о тумблере не з�
 
 from __future__ import annotations
 
-import sqlite3
 from datetime import datetime
-from pathlib import Path
 
-from docapp.core.db import Schema, open_db
+from docapp.core.db import Schema, SqliteStore
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS admin_sections (
@@ -36,20 +34,10 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
-class SqliteSectionStore:
+class SqliteSectionStore(SqliteStore):
     """Состояние разделов в единой БД."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn = open_db(db_path, SCHEMA)
-
-    def close(self) -> None:
-        self._conn.close()
-
-    def __enter__(self) -> "SqliteSectionStore":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
+    schema = SCHEMA
 
     def is_enabled(self, module: str) -> bool:
         """Раздел включён? Нет строки — да (состояние по умолчанию)."""

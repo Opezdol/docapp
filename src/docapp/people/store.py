@@ -17,9 +17,8 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import replace
-from pathlib import Path
 
-from docapp.core.db import Schema, open_db
+from docapp.core.db import Schema, SqliteStore
 from docapp.domain.employee import HEAD_NURSE, NURSE, Employee
 
 _SCHEMA = """
@@ -55,25 +54,10 @@ SCHEMA = Schema(
 )
 
 
-def _connect(db_path: str | Path) -> sqlite3.Connection:
-    """Открыть БД: подключение, PRAGMA, схема модуля — внутри core.db."""
-    return open_db(db_path, SCHEMA)
-
-
-class SqliteEmployeeStore:
+class SqliteEmployeeStore(SqliteStore):
     """Сотрудники в SQLite-файле."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn = _connect(db_path)
-
-    def close(self) -> None:
-        self._conn.close()
-
-    def __enter__(self) -> "SqliteEmployeeStore":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
+    schema = SCHEMA
 
     def add(self, employee: Employee) -> Employee:
         cur = self._conn.execute(

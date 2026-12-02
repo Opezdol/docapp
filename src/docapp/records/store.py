@@ -18,10 +18,9 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 from typing import Sequence
 
-from docapp.core.db import Schema, open_db
+from docapp.core.db import Schema, SqliteStore
 from docapp.domain.anesthesia import Anesthesia
 
 _SCHEMA = """
@@ -100,11 +99,6 @@ _MIGRATIONS: list[tuple[int, str, list[str]]] = [
 SCHEMA = Schema(module="records", sql=_SCHEMA, version=SCHEMA_VERSION, migrations=_MIGRATIONS)
 
 
-def _connect(db_path: str | Path) -> sqlite3.Connection:
-    """Открыть БД: подключение, PRAGMA, схема модуля, миграции — внутри core.db."""
-    return open_db(db_path, SCHEMA)
-
-
 def _moment(value: str | None) -> datetime | None:
     """Момент времени из БД: пусто — None, иначе UTC (как пишет `created_at`)."""
     if not value:
@@ -115,20 +109,10 @@ def _moment(value: str | None) -> datetime | None:
     return moment
 
 
-class SqliteAnesthesiaStore:
+class SqliteAnesthesiaStore(SqliteStore):
     """Анестезии в SQLite-файле."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn = _connect(db_path)
-
-    def close(self) -> None:
-        self._conn.close()
-
-    def __enter__(self) -> "SqliteAnesthesiaStore":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
+    schema = SCHEMA
 
     def add(self, anesthesia: Anesthesia) -> Anesthesia:
         cur = self._conn.execute(
@@ -256,20 +240,10 @@ class SqliteAnesthesiaStore:
         )
 
 
-class SqliteActiveNurseStore:
+class SqliteActiveNurseStore(SqliteStore):
     """«Активная сестра» врача в SQLite-файле (ADR-4)."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn = _connect(db_path)
-
-    def close(self) -> None:
-        self._conn.close()
-
-    def __enter__(self) -> "SqliteActiveNurseStore":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
+    schema = SCHEMA
 
     def get_active_nurse(self, doctor_id: int) -> int | None:
         row = self._conn.execute(

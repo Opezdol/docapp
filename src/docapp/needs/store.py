@@ -10,9 +10,8 @@ PRAGMA foreign_keys = ON для каскадного удаления строк
 
 import sqlite3
 from datetime import datetime
-from pathlib import Path
 
-from docapp.core.db import Schema, open_db
+from docapp.core.db import Schema, SqliteStore
 from docapp.needs import statuses
 
 _SCHEMA = """
@@ -87,17 +86,12 @@ CREATE INDEX IF NOT EXISTS idx_catalog_audit_at ON needs_catalog_audit(at DESC);
 
 
 def now_iso() -> str:
-    """Текущее время как ISO-строка (как в sqlite_store.py: isoformat()).
+    """Текущее время как ISO-строка (ISO-8601, как таймстемпы остальных хранилищ).
 
     Публичная: тем же способом помечает время и журнал каталога
     (`catalog_store`), а второй формат времени модулю не нужен.
     """
     return datetime.now().isoformat()
-
-
-def _connect(db_path: str | Path) -> sqlite3.Connection:
-    """Открыть БД заявок: подключение, PRAGMA, схема, миграции — внутри core.db."""
-    return open_db(db_path, SCHEMA)
 
 
 # Версия схемы «Потребностей» в единой БД (ADR-0016). Увеличивайте при изменении
@@ -147,26 +141,10 @@ SCHEMA = Schema(
 )
 
 
-class SqliteNeedsStore:
+class SqliteNeedsStore(SqliteStore):
     """Заявки на потребности и закрытия недель в SQLite-файле."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn = _connect(db_path)
-
-    def close_conn(self) -> None:
-        """Закрыть соединение с БД.
-
-        Название не `close`: метод `close(base, week_start, closed_by)`
-        (закрытие недели) зафиксирован ТЗ, а в Python нельзя определить
-        в одном классе два метода с одним именем (см. sqlite_store.py).
-        """
-        self._conn.close()
-
-    def __enter__(self) -> "SqliteNeedsStore":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close_conn()
+    schema = SCHEMA
 
     # ── внутренние помощники ──────────────────────────────────────────
 

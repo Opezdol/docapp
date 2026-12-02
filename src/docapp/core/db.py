@@ -1,8 +1,9 @@
 """Единый механизм SQLite: подключение, схема, миграции, версии (ADR-0016).
 
-Один движок на всё приложение вместо четырёх копий `_connect` и
-`_apply_migrations`, которые жили в `storage/sqlite_store.py`, `needs/store.py`,
-`duty/store.py` и `wiki/store.py`.
+Один движок на всё приложение вместо прежних копий `_connect` и
+`_apply_migrations`, которые жили в каждом модуле отдельно. Хранилище модуля
+наследует `SqliteStore`, объявляет `schema` — и получает соединение, закрытие
+и контекстный менеджер из одного места.
 
 Модуль объявляет о своей схеме одним объектом `Schema`:
 
@@ -341,6 +342,41 @@ def open_db(db_path: str | Path, schema: Schema) -> sqlite3.Connection:
     ensure_schema(conn, schema)
     conn.commit()
     return conn
+
+
+class SqliteStore:
+    """Хранилище модуля на общей БД: соединение, закрытие, контекст.
+
+    Наследник объявляет `schema` и работает с `self._conn`. Раньше каждый
+    модуль держал у себя копии `_connect`, `__init__`, `close`, `__enter__`
+    и `__exit__` — восемь почти одинаковых блоков, которые успели разойтись:
+    у «Потребностей» и «Дежурств» закрытие звалось `close_conn`, у подписей
+    контекстного менеджера не было вовсе.
+
+    Метод закрытия назван `close_conn`, потому что у «Потребностей» и
+    «Дежурств» имя `close` занято предметным действием (закрыть неделю, сдать
+    отчёт). Для остальных модулей `close` — псевдоним; наследник вправе
+    перекрыть его своим предметным методом, `__exit__` от этого не пострадает.
+    """
+
+    #: Схема модуля: объявляет наследник.
+    schema: Schema
+
+    def __init__(self, db_path: str | Path) -> None:
+        self._conn = open_db(db_path, type(self).schema)
+
+    def close_conn(self) -> None:
+        """Закрыть соединение с БД."""
+        self._conn.close()
+
+    #: Закрытие под привычным именем для хранилищ без предметного `close`.
+    close = close_conn
+
+    def __enter__(self) -> "SqliteStore":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close_conn()
 
 
 def migrate(db_path: str | Path, schema: Schema) -> int:

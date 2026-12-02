@@ -17,9 +17,8 @@
 from __future__ import annotations
 
 import sqlite3
-from pathlib import Path
 
-from docapp.core.db import open_db
+from docapp.core.db import SqliteStore
 from docapp.needs.catalog import SOLUTIONS_GROUP, CatalogItem
 from docapp.needs.catalog_yaml import CatalogData
 from docapp.needs.store import SCHEMA, now_iso
@@ -41,20 +40,10 @@ class CatalogError(ValueError):
     """Правка каталога невозможна (роутер отвечает 400)."""
 
 
-class SqliteCatalog:
+class SqliteCatalog(SqliteStore):
     """Каталог расходки из БД: чтение и правка с журналом."""
 
-    def __init__(self, db_path: str | Path) -> None:
-        self._conn = open_db(db_path, SCHEMA)
-
-    def close(self) -> None:
-        self._conn.close()
-
-    def __enter__(self) -> "SqliteCatalog":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
+    schema = SCHEMA
 
     # ── чтение ────────────────────────────────────────────────────────
 

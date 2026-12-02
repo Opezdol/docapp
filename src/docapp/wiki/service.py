@@ -13,7 +13,6 @@ LLM-клиент и vision-клиент (OCR) в один сервис. В от�
 from __future__ import annotations
 
 import json
-import threading
 from collections.abc import AsyncIterator
 from datetime import datetime
 from pathlib import Path
@@ -195,9 +194,6 @@ class WikiService:
     def _require_access(self, role: str) -> None:
         if role == NURSE:
             raise WikiForbidden("Медсёстрам доступ закрыт")
-
-    def ask_allowed(self, role: str) -> bool:
-        return role != NURSE
 
     async def ask(
         self,
