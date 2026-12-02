@@ -65,14 +65,15 @@ def _result(key: str, answers: dict[str, int]) -> str:
 
 
 class TestScalesDeclaration:
-    """Состав раздела: ровно четыре шкалы из ТЗ, в объявленном порядке."""
+    """Состав раздела: шкалы из ТЗ, в объявленном порядке."""
 
-    def test_four_scales(self):
+    def test_five_scales(self):
         assert [scale.key for scale in calc.SCALES] == [
             "stop_bang",
             "apfel",
             "aldrete",
             "nu_desc",
+            "p_possum",
         ]
 
     def test_max_points(self):
@@ -81,7 +82,14 @@ class TestScalesDeclaration:
             "apfel": 4,
             "aldrete": 10,
             "nu_desc": 10,
+            "p_possum": 132,
         }
+
+    def test_points_go_with_options(self):
+        """Баллы идут параллельно вариантам: у каждого ответа ровно свой балл."""
+        for scale in calc.SCALES:
+            for item in scale.items:
+                assert len(item.options) == len(item.points), (scale.key, item.key)
 
     def test_no_scale_knows_anesthesia_or_patients(self):
         """Шов: калькулятор не знает ни записей анестезий, ни пациентов (ADR-0028)."""
@@ -202,6 +210,109 @@ class TestNuDesc:
     )
     def test_bands(self, answers, expected):
         assert _result("nu_desc", answers) == expected
+
+
+class TestPPossum:
+    """P-POSSUM: сетка 1/2/4/8, две суммы и уравнение Portsmouth."""
+
+    def answers(self, physiological: int = 12, operative: int = 6) -> dict[str, str]:
+        """Ответы, дающие заданные суммы: минимальные варианты, затем добираем.
+
+        Добираем старшими допустимыми вариантами: значения берутся только из
+        сетки самого пункта, иначе ответ не пройдёт разбор формы.
+        """
+        scale = calc.P_POSSUM
+        result: dict[str, int] = {}
+        for block, target in (
+            (calc.PHYSIOLOGICAL, physiological),
+            (calc.OPERATIVE, operative),
+        ):
+            items = [item for item in scale.items if item.block == block.key]
+            for item in items:
+                result[item.key] = 1
+            rest = target - len(items)
+            for item in items:
+                if rest <= 0:
+                    break
+                pick = next(
+                    points for points in sorted(item.points, reverse=True)
+                    if points - 1 <= rest
+                )
+                result[item.key] = pick
+                rest -= pick - 1
+            assert rest == 0, (block.key, target)
+        return {key: str(value) for key, value in result.items()}
+
+    def test_grid_and_ranges(self):
+        """12 физиологических (12–88) и 6 операционных (6–44) — как в POSSUM."""
+        scale = calc.P_POSSUM
+        physiological = [i for i in scale.items if i.block == calc.PHYSIOLOGICAL.key]
+        operative = [i for i in scale.items if i.block == calc.OPERATIVE.key]
+        assert len(physiological) == 12
+        assert len(operative) == 6
+        assert sum(min(i.points) for i in physiological) == 12
+        assert sum(min(i.points) for i in operative) == 6
+        assert calc._block_max(scale, calc.PHYSIOLOGICAL.key) == 88
+        assert calc._block_max(scale, calc.OPERATIVE.key) == 44
+
+    def test_scores_are_possum_tiers(self):
+        """Вариант ответа и есть его балл, и баллы только из сетки 1/2/4/8."""
+        for item in calc.P_POSSUM.items:
+            assert set(item.points) <= {1, 2, 4, 8}, item.key
+            assert [option.value for option in item.options] == list(item.points), item.key
+        ecg = next(i for i in calc.P_POSSUM.items if i.key == "ecg")
+        assert 2 not in ecg.points  # у ЭКГ нет «двоечного» варианта
+
+    def test_mortality_equation(self):
+        """Тот же расчёт, что даёт уравнение Portsmouth."""
+        assert calc.possum_mortality(12, 6) == pytest.approx(0.2228, abs=1e-4)
+        assert calc.possum_mortality(19, 13) == pytest.approx(2.1140, abs=1e-3)
+        assert calc.possum_mortality(30, 20) == pytest.approx(29.1316, abs=1e-3)
+        assert calc.possum_mortality(88, 44) == pytest.approx(100.0, abs=1e-3)
+
+    def test_minimum_and_maximum(self):
+        (lowest,) = calc.plan(("p_possum",), self.answers(12, 6))
+        assert lowest.result == (
+            "летальность 0,2% — физиологическая оценка 12 из 88, "
+            "операционная 6 из 44"
+        )
+        (highest,) = calc.plan(("p_possum",), self.answers(88, 44))
+        assert highest.result.startswith("летальность 100,0%")
+        assert highest.points == 132
+
+    def test_risk_grows_with_every_point(self):
+        """Больше баллов — выше прогноз летальности, нигде не ступенькой вниз."""
+        previous = 0.0
+        for step in range(0, 21):
+            risk = calc.possum_mortality(12 + step, 6 + step // 2)
+            assert risk >= previous
+            previous = risk
+
+    def test_block_sums_are_counted_apart(self):
+        (rendered,) = calc.plan(("p_possum",), self.answers(30, 20))
+        labels = [group.label for group in rendered.groups]
+        assert labels == ["Физиологическая оценка", "Операционная оценка"]
+        assert [group.points for group in rendered.groups] == [30, 20]
+        assert [group.maximum for group in rendered.groups] == [88, 44]
+        assert [len(group.items) for group in rendered.groups] == [12, 6]
+
+    def test_empty_calculation_says_so(self):
+        """Пустая форма — не «нулевая летальность», а «считать нечего»."""
+        (rendered,) = calc.plan(("p_possum",), {})
+        assert rendered.result == "пункты не заполнены — прогноза нет"
+
+    def test_foreign_value_is_ignored(self):
+        (rendered,) = calc.plan(("p_possum",), {"age": "3"})
+        assert rendered.points == 0
+
+    def test_page_shows_both_parts(self, client):
+        _login(client)
+        response = client.post("/scales", data={"scales": "p_possum", **self.answers(30, 20)})
+        assert response.status_code == 200
+        assert "P-POSSUM" in response.text
+        assert "Физиологическая оценка" in response.text
+        assert "Операционная оценка" in response.text
+        assert "летальность 29,1%" in response.text
 
 
 class TestAnswers:

@@ -1,8 +1,8 @@
 """Шкалы: пункты, баллы и зоны (ТЗ-шкалы, ADR-0028).
 
-Единственное место, где объявлены четыре шкалы: пункты, сколько баллов даёт
-ответ и где кончается зона. Роутер только читает форму и отдаёт шаблон —
-шаблон ничего не считает.
+Единственное место, где объявлены шкалы: пункты, сколько баллов даёт ответ и
+где кончается зона. Роутер только читает форму и отдаёт шаблон — шаблон ничего
+не считает.
 
 Модуль ничего не хранит (`schema=None`): балл считается на каждый запрос из
 ответов формы и живёт только в отрисованной странице. Ни ФИО, ни даты, ни
@@ -13,14 +13,20 @@
 - STOP-BANG — Chung et al., 2008, восемь пунктов по 1 баллу;
 - Apfel — Apfel et al., 1999, четыре фактора по 1 баллу;
 - Aldrete (модифицированная) — пять критериев по 0–2 балла;
-- Nu-DESC — Gaudreau et al., 2006, пять пунктов по 0–2 балла.
+- Nu-DESC — Gaudreau et al., 2006, пять пунктов по 0–2 балла;
+- P-POSSUM — POSSUM (Copeland et al., 1991) с уравнением Portsmouth
+  (Prytherch et al., 1998): 12 физиологических и 6 операционных признаков
+  по 1/2/4/8 баллов, летальность — логистическая функция двух сумм.
 
-Незаполненный пункт считается нулевым: все четыре шкалы аддитивные, и сумма с
-неизвестным слагаемым не существует (ADR-0028).
+Незаполненный пункт считается нулевым: шкалы аддитивные, и сумма с неизвестным
+слагаемым не существует (ADR-0028). У P-POSSUM сумма двух частей идёт в
+формулу, поэтому незаполненный пункт занижает прогноз летальности — об этом
+сказано на самой странице.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -52,6 +58,7 @@ class Item:
     shared: bool = False
     hint: str = ""
     field: str = ""
+    block: str = ""
 
 
 #: Общие поля: пункт с `shared=True` берёт ответ из любого поля своей группы.
@@ -67,20 +74,59 @@ class Band:
 
 
 @dataclass(frozen=True)
+class Block:
+    """Часть шкалы со своей суммой: физиологическая и операционная у P-POSSUM.
+
+    У обычной шкалы частей нет — балл один, зона по нему.
+    """
+
+    key: str
+    label: str
+
+
+@dataclass(frozen=True)
 class Scale:
-    """Шкала целиком: пункты, зоны и оговорки для справочного блока."""
+    """Шкала целиком: пункты, зоны и оговорки для справочного блока.
+
+    `kind` говорит, как получить результат: `sum` — сумма и зона (`bands`),
+    `possum` — две суммы частей (`blocks`) и уравнение Portsmouth.
+    """
 
     key: str
     title: str
     stage: str
     items: tuple[Item, ...]
-    bands: tuple[Band, ...]
+    bands: tuple[Band, ...] = ()
     notes: tuple[str, ...] = ()
+    blocks: tuple[Block, ...] = ()
+    kind: str = "sum"
 
     @property
     def max_points(self) -> int:
         """Максимум баллов — сумма лучших ответов по всем пунктам."""
         return sum(max(item.points) for item in self.items)
+
+
+def score_item(
+    key: str,
+    label: str,
+    *options: tuple[int, str],
+    block: str = "",
+    hint: str = "",
+) -> Item:
+    """Пункт, у которого вариант ответа И ЕСТЬ его балл (сетка POSSUM).
+
+    Баллы берутся из самих вариантов: переписать одно и не поправить другое
+    здесь невозможно.
+    """
+    return Item(
+        key,
+        label,
+        tuple(Option(points, text) for points, text in options),
+        tuple(points for points, _ in options),
+        hint=hint,
+        block=block,
+    )
 
 
 #: Ответ «да/нет» — большинство пунктов STOP-BANG и Apfel.
@@ -253,8 +299,233 @@ NU_DESC = Scale(
 )
 
 
+#: Части P-POSSUM: два своих балла, которые идут в уравнение двумя слагаемыми.
+PHYSIOLOGICAL = Block("physiological", "Физиологическая оценка")
+OPERATIVE = Block("operative", "Операционная оценка")
+
+#: Уравнение Portsmouth для летальности (Prytherch et al., 1998):
+#: ln(R / (1 - R)) = свободный член + k1 * физиологический + k2 * операционный.
+POSSUM_MORTALITY = (-9.065, 0.1692, 0.1550)
+
+
+P_POSSUM = Scale(
+    key="p_possum",
+    title="P-POSSUM",
+    stage="операционный риск",
+    blocks=(PHYSIOLOGICAL, OPERATIVE),
+    kind="possum",
+    items=(
+        # ── 12 физиологических признаков: балл 12–88 ──────────────────
+        score_item(
+            "age",
+            "Возраст",
+            (1, "60 лет и меньше"),
+            (2, "61–70 лет"),
+            (4, "71 год и больше"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "cardiac",
+            "Сердечные признаки",
+            (1, "Нет недостаточности"),
+            (2, "Диуретики, дигоксин, антиангинальные или гипотензивные"),
+            (4, "Отёки, варфарин, пограничная кардиомегалия"),
+            (8, "Повышенное ЦВД, кардиомегалия"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "respiratory",
+            "Дыхательные признаки",
+            (1, "Нет одышки"),
+            (2, "Одышка при нагрузке, лёгкая ХОБЛ"),
+            (4, "Одышка при подъёме на один этаж, ХОБЛ средней тяжести"),
+            (8, "Одышка в покое (ЧД 30 и больше), фиброз или уплотнение"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "systolic",
+            "Систолическое давление, мм рт. ст.",
+            (1, "110–130"),
+            (2, "100–109 или 131–170"),
+            (4, "90–99 или 171 и выше"),
+            (8, "89 и ниже"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "pulse",
+            "Пульс, в минуту",
+            (1, "50–80"),
+            (2, "40–49 или 81–100"),
+            (4, "101–120"),
+            (8, "39 и ниже или 121 и выше"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "gcs",
+            "Шкала комы Глазго",
+            (1, "15"),
+            (2, "12–14"),
+            (4, "9–11"),
+            (8, "8 и меньше"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "hb",
+            "Гемоглобин, г/л",
+            (1, "130–160"),
+            (2, "115–129 или 161–170"),
+            (4, "100–114 или 171–180"),
+            (8, "99 и ниже или 181 и выше"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "wbc",
+            "Лейкоциты, ×10⁹/л",
+            (1, "4–10"),
+            (2, "3,1–4 или 10,1–20"),
+            (4, "3 и ниже или 20,1 и выше"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "urea",
+            "Мочевина, ммоль/л",
+            (1, "7,5 и меньше"),
+            (2, "7,6–10"),
+            (4, "10,1–15"),
+            (8, "15,1 и выше"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "sodium",
+            "Натрий, ммоль/л",
+            (1, "136 и выше"),
+            (2, "131–135"),
+            (4, "126–130"),
+            (8, "125 и ниже"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "potassium",
+            "Калий, ммоль/л",
+            (1, "3,5–5,0"),
+            (2, "3,2–3,4 или 5,1–5,3"),
+            (4, "2,9–3,1 или 5,4–5,9"),
+            (8, "2,8 и ниже или 6,0 и выше"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        score_item(
+            "ecg",
+            "ЭКГ",
+            (1, "Норма"),
+            (4, "Фибрилляция предсердий, 60–90 в минуту"),
+            (8, "Другой аномальный ритм, экстрасистолы 5 в минуту и чаще, "
+                "зубцы Q или изменения ST/T"),
+            block=PHYSIOLOGICAL.key,
+        ),
+        # ── 6 операционных признаков: балл 6–44 ───────────────────────
+        score_item(
+            "severity",
+            "Объём операции",
+            (1, "Малая"),
+            (2, "Средняя"),
+            (4, "Крупная"),
+            (8, "Очень крупная"),
+            block=OPERATIVE.key,
+        ),
+        score_item(
+            "procedures",
+            "Число операций за 30 дней",
+            (1, "Одна"),
+            (2, "Две"),
+            (4, "Больше двух"),
+            block=OPERATIVE.key,
+        ),
+        score_item(
+            "blood_loss",
+            "Кровопотеря, мл",
+            (1, "100 и меньше"),
+            (2, "101–500"),
+            (4, "501–999"),
+            (8, "1000 и больше"),
+            block=OPERATIVE.key,
+        ),
+        score_item(
+            "soiling",
+            "Содержимое брюшной полости",
+            (1, "Нет"),
+            (2, "Серозная жидкость"),
+            (4, "Местный гной"),
+            (8, "Свободное кишечное содержимое, гной или кровь"),
+            block=OPERATIVE.key,
+        ),
+        score_item(
+            "malignancy",
+            "Злокачественное новообразование",
+            (1, "Нет"),
+            (2, "Только первичная опухоль"),
+            (4, "Метастазы в лимфоузлы"),
+            (8, "Отдалённые метастазы"),
+            block=OPERATIVE.key,
+        ),
+        score_item(
+            "urgency",
+            "Срочность операции",
+            (1, "Плановая"),
+            (2, "Срочная, в течение 24 часов после поступления"),
+            (4, "Экстренная с реанимацией или возможной отсрочкой больше 2 часов"),
+            (8, "Экстренная, немедленно, меньше 2 часов"),
+            block=OPERATIVE.key,
+        ),
+    ),
+    bands=(),
+    notes=(
+        "Шкала для аудита и разговора о риске: она прогнозирует летальность "
+        "по группе похожих операций и не заменяет клиническую оценку.",
+        "Операционную часть заполняют по ходу операции: объём, кровопотеря, "
+        "содержимое брюшной полости.",
+    ),
+)
+
+
+def _block_max(scale: Scale, block: str) -> int:
+    """Максимум баллов одной части шкалы (88 у физиологической, 44 у операционной)."""
+    return sum(max(item.points) for item in scale.items if item.block == block)
+
+
+def possum_mortality(physiological: int, operative: int) -> float:
+    """Прогноз летальности P-POSSUM в процентах (уравнение Portsmouth)."""
+    intercept, k_physiological, k_operative = POSSUM_MORTALITY
+    logit = (
+        intercept
+        + k_physiological * physiological
+        + k_operative * operative
+    )
+    return 100.0 / (1.0 + math.exp(-logit))
+
+
+def percent(value: float) -> str:
+    """Процент по-русски: запятая и один знак после неё."""
+    if value < 0.1:
+        return "меньше 0,1"
+    return f"{value:.1f}".replace(".", ",")
+
+
+def possum_result(scale: Scale, points: Mapping[str, int]) -> str:
+    """Результат P-POSSUM строкой: летальность и две оценки, из которых она собрана."""
+    physiological = points[PHYSIOLOGICAL.key]
+    operative = points[OPERATIVE.key]
+    if physiological == 0 and operative == 0:
+        return "пункты не заполнены — прогноза нет"
+    risk = percent(possum_mortality(physiological, operative))
+    return (
+        f"летальность {risk}% — физиологическая оценка "
+        f"{physiological} из {_block_max(scale, PHYSIOLOGICAL.key)}, "
+        f"операционная {operative} из {_block_max(scale, OPERATIVE.key)}"
+    )
+
+
 #: Шкалы в том порядке, в котором они показываются и считаются.
-SCALES: tuple[Scale, ...] = (STOP_BANG, APFEL, ALDRETE, NU_DESC)
+SCALES: tuple[Scale, ...] = (STOP_BANG, APFEL, ALDRETE, NU_DESC, P_POSSUM)
 
 #: Шкала по ключу — для формы и тестов.
 SCALE_BY_KEY: dict[str, Scale] = {scale.key: scale for scale in SCALES}
@@ -270,13 +541,24 @@ class RenderedItem:
 
 
 @dataclass(frozen=True)
+class RenderedGroup:
+    """Часть шкалы с готовой суммой. У обычной шкалы часть одна и без названия."""
+
+    label: str
+    items: tuple[RenderedItem, ...]
+    points: int
+    maximum: int
+
+
+@dataclass(frozen=True)
 class RenderedScale:
-    """Шкала на странице: её пункты и готовый результат словами."""
+    """Шкала на странице: её пункты, части и готовый результат словами."""
 
     scale: Scale
     items: tuple[RenderedItem, ...]
     points: int
     result: str
+    groups: tuple[RenderedGroup, ...] = ()
 
 
 def selected_keys(values: Sequence[str]) -> tuple[str, ...]:
@@ -349,17 +631,34 @@ def plan(
         scale = SCALE_BY_KEY[key]
         items: list[RenderedItem] = []
         total = 0
+        parts: dict[str, int] = {block.key: 0 for block in scale.blocks}
         for item in scale.items:
             value = answer(item, raw)
             points = points_for(item, value)
             items.append(RenderedItem(item, value, points))
             total += points
+            if item.block:
+                parts[item.block] += points
+        if scale.kind == "possum":
+            result = possum_result(scale, parts)
+        else:
+            result = f"{total} из {scale.max_points} — {zone(scale, total)}"
+        groups = tuple(
+            RenderedGroup(
+                label=block.label,
+                items=tuple(ri for ri in items if ri.item.block == block.key),
+                points=parts[block.key],
+                maximum=_block_max(scale, block.key),
+            )
+            for block in scale.blocks
+        ) or (RenderedGroup("", tuple(items), total, scale.max_points),)
         rendered.append(
             RenderedScale(
                 scale=scale,
                 items=tuple(items),
                 points=total,
-                result=f"{total} из {scale.max_points} — {zone(scale, total)}",
+                result=result,
+                groups=groups,
             )
         )
     return tuple(rendered)

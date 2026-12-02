@@ -76,6 +76,25 @@
   padding: 0;
 }
 
+/* Части шкалы: у P-POSSUM их две — физиологическая и операционная. */
+.scales-block {
+  margin: .2rem 0 .7rem;
+  font-size: 1rem;
+  color: #1565c0;
+}
+
+.scales-block-sum {
+  margin: -.2rem 0 1rem;
+  color: #6b7785;
+  font-size: .95rem;
+}
+
+.scales-note {
+  margin: .2rem 0 0;
+  color: #6b7785;
+  font-size: .95rem;
+}
+
 .scales-item legend {
   padding: 0;
   font-weight: 600;
