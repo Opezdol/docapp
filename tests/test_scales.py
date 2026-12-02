@@ -440,3 +440,118 @@ class TestPage:
         response = client.get("/scales")
         assert 'href="/scales"' in response.text
         assert "Сбросить" in response.text
+
+
+class TestWeights:
+    """Весовые расчёты: ИМТ, ИВТ, ТВТ (ТЗ-шкалы, раздел о весе).
+
+    Контрольные числа взяты из методички ФАР и посчитаны вручную: мужчина
+    180 см, 130 кг — ИМТ 40,1; ИВТ 80,0 кг; ТВТ 78,5 кг.
+    """
+
+    @staticmethod
+    def _panel(sex: str, height: str, weight: str) -> calc.WeightPanel:
+        return calc.weight_panel(
+            {"weight_sex": sex, "height_cm": height, "weight_kg": weight}
+        )
+
+    @staticmethod
+    def _values(panel: calc.WeightPanel) -> list[str]:
+        return [row.value for row in panel.rows]
+
+    def test_control_example_man_180_130(self):
+        """Мужчина 180 см, 130 кг: ИМТ 40,1; ИВТ 80,0 кг; ТВТ 78,5 кг."""
+        panel = self._panel("m", "180", "130")
+        assert panel.errors == ()
+        assert self._values(panel) == ["40,1 кг/м²", "80,0 кг", "78,5 кг"]
+
+    def test_woman_165_90(self):
+        """Женщина 165 см, 90 кг: ИВТ по своей формуле (−105), ТВТ по женской."""
+        panel = self._panel("w", "165", "90")
+        assert self._values(panel) == ["33,1 кг/м²", "60,0 кг", "49,5 кг"]
+
+    def test_janmahasatian_coefficients_by_sex(self):
+        """Коэффициенты 216/6680 у мужчин и 244/8780 у женщин видны в формуле."""
+        man = self._panel("m", "180", "130").rows[2]
+        woman = self._panel("w", "165", "90").rows[2]
+        assert "6680 + 216" in man.formula
+        assert "8780 + 244" in woman.formula
+        assert "Janmahasatian" in man.source
+
+    def test_bmi_and_lean_use_unrounded_bmi(self):
+        """ТВТ считается от неокруглённого ИМТ — иначе второе число уезжает."""
+        raw = calc.body_mass_index(130.0, 180.0)
+        assert round(raw, 4) == 40.1235
+        assert self._panel("m", "180", "130").rows[2].value == "78,5 кг"
+
+    def test_james_falls_back_when_lean_weight_is_not_physiological(self):
+        """Мужчина 130 см, 20 кг: Janmahasatian даёт больше веса — работает Джеймс."""
+        panel = self._panel("m", "130", "20")
+        assert panel.rows[2].value == "19,0 кг"
+        assert "Джеймса" in panel.rows[2].formula or "1,1 ×" in panel.rows[2].formula
+        assert "James" in panel.rows[2].source
+
+    def test_james_uses_centimetres_not_metres(self):
+        """Рост в формуле Джеймса — сантиметры: с метрами вышло бы −667 511 кг."""
+        assert round(calc.lean_weight_james("m", 130.0, 180.0), 1) == 76.2
+        assert round(calc.lean_weight_james("w", 90.0, 165.0), 1) == 52.3
+
+    def test_empty_form_is_silent(self):
+        """Пустая форма — не ошибка: считать нечего, ругаться не на что."""
+        panel = calc.weight_panel({})
+        assert (panel.errors, panel.rows, panel.reported) == ((), (), False)
+
+    def test_metres_instead_of_centimetres_is_explained(self):
+        """Рост 1.8 вместо 180 — понятная подсказка, а не «неверный ввод»."""
+        panel = self._panel("m", "1.8", "130")
+        assert panel.rows == ()
+        assert any("сантиметры" in error for error in panel.errors)
+
+    def test_missing_sex_and_fields_are_reported(self):
+        """Заполнили частично — говорим, чего не хватает; пустая форма молчит."""
+        no_sex = self._panel("", "180", "130")
+        assert no_sex.rows == ()
+        assert len(no_sex.errors) == 1 and "пол" in no_sex.errors[0]
+
+        no_numbers = self._panel("m", "", "")
+        assert no_numbers.rows == ()
+        assert len(no_numbers.errors) == 2
+
+    def test_comma_and_dot_are_both_accepted(self):
+        """Запятая как десятичный разделитель — привычный ввод в русской раскладке."""
+        assert self._panel("m", "180,5", "95,5").rows[0].value == "29,3 кг/м²"
+        assert self._panel("m", "180.5", "95.5").rows[0].value == "29,3 кг/м²"
+
+    def test_out_of_range_weight_is_reported(self):
+        panel = self._panel("m", "180", "900")
+        assert panel.rows == ()
+        assert any("Вес" in error for error in panel.errors)
+
+    def test_page_shows_calculator_and_keeps_input(self, client):
+        _login(client)
+        response = client.post(
+            "/scales",
+            data={"weight_sex": "m", "height_cm": "180", "weight_kg": "130"},
+        )
+        assert response.status_code == 200
+        assert "Вес и дозирование при ожирении" in response.text
+        assert "78,5 кг" in response.text
+        assert "Janmahasatian" in response.text
+        assert 'value="180"' in response.text
+
+    def test_weights_do_not_touch_scales(self, client):
+        """Калькулятор веса и клинические шкалы считаются на одной странице."""
+        _login(client)
+        response = client.post(
+            "/scales",
+            data={
+                "scales": "stop_bang",
+                "weight_sex": "m",
+                "height_cm": "180",
+                "weight_kg": "130",
+                "snore": "1",
+            },
+        )
+        assert response.status_code == 200
+        assert "78,5 кг" in response.text
+        assert "1 из 8" in response.text or "низкий риск" in response.text

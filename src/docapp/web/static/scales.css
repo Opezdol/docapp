@@ -149,3 +149,65 @@
   margin: .2rem 0 .6rem 1.1rem;
   padding: 0;
 }
+
+/* Весовые расчёты (ИМТ, ИВТ, ТВТ) — отдельный калькулятор на той же странице. */
+.scales-weight h2 {
+  margin: 0 0 .3rem;
+  font-size: 1.15rem;
+}
+
+.scales-weight-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .8rem;
+  margin: .6rem 0;
+}
+
+.scales-number {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  font-size: .9rem;
+}
+
+.scales-number input {
+  width: 8rem;
+  padding: .4rem .5rem;
+  border: 1px solid #c9ccd1;
+  border-radius: .4rem;
+  font-size: 1rem;
+}
+
+.scales-weight-errors {
+  margin: .4rem 0 .6rem 1.1rem;
+  padding: 0;
+  color: #b3261e;
+}
+
+.scales-weight-result {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: .6rem;
+  font-size: .95rem;
+}
+
+.scales-weight-result th,
+.scales-weight-result td {
+  padding: .45rem .5rem;
+  border-bottom: 1px solid #e3e5e8;
+  text-align: left;
+  vertical-align: top;
+}
+
+.scales-weight-value {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.scales-weight-formula {
+  color: #4a4f57;
+}
+
+.scales-weight-formula small {
+  color: #6b7078;
+}

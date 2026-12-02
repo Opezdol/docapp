@@ -662,3 +662,196 @@ def plan(
             )
         )
     return tuple(rendered)
+
+
+# ── весовые расчёты для дозирования (ИМТ, ИВТ, ТВТ) ──────────────────
+#
+# Шкалы выше считают баллы по пунктам. Вес считается иначе: три числовых поля
+# и формулы, в которых важен каждый знак. Поэтому это отдельный калькулятор на
+# той же странице, а не шкала с пунктами: у него нет ни вариантов ответа, ни
+# порогов, и его результат — числа, а не зона риска.
+
+#: Пол в весовых формулах: значение поля формы и подпись для человека.
+WEIGHT_SEXES: tuple[tuple[str, str], ...] = (("m", "Мужской"), ("w", "Женский"))
+
+#: Пределы ввода — защита от опечатки, а не клинический критерий.
+HEIGHT_LIMITS: tuple[float, float] = (100.0, 250.0)
+WEIGHT_LIMITS: tuple[float, float] = (20.0, 400.0)
+
+#: Формулы показываются рядом с числами: врач должен видеть, что посчитано.
+BMI_FORMULA = "ИМТ = вес (кг) / рост² (м)"
+IBW_FORMULA = "ИВТ = рост (см) − 100 для мужчин, рост (см) − 105 для женщин"
+LEAN_FORMULAS: dict[str, str] = {
+    "janmahasatian": (
+        "ТВТ = 9270 × вес / (6680 + 216 × ИМТ) — мужчины; "
+        "9270 × вес / (8780 + 244 × ИМТ) — женщины"
+    ),
+    "james": (
+        "ТВТ = 1,1 × вес − 128 × (вес / рост, см)² — мужчины; "
+        "1,07 × вес − 148 × (вес / рост, см)² — женщины"
+    ),
+}
+
+#: Источники: у каждой строки свой, чтобы рядом с числом было чем проверить.
+WEIGHT_SOURCES: dict[str, str] = {
+    "bmi": "ФАР, «Периоперационное ведение пациентов с сопутствующим морбидным ожирением» (2021)",
+    "ibw": "Там же — формула идеального веса тела",
+    "janmahasatian": "Janmahasatian et al., 2005 — тощая масса тела по ИМТ",
+    "james": "James, 1976 — запасная формула тощей массы тела",
+}
+
+
+def body_mass_index(weight_kg: float, height_cm: float) -> float:
+    """ИМТ: вес в килограммах на квадрат роста в метрах."""
+    height_m = height_cm / 100.0
+    return weight_kg / (height_m * height_m)
+
+
+def ideal_weight(sex: str, height_cm: float) -> float:
+    """ИВТ по росту: мужчины — рост минус 100, женщины — минус 105."""
+    return height_cm - (100.0 if sex == "m" else 105.0)
+
+
+def lean_weight_janmahasatian(sex: str, weight_kg: float, bmi: float) -> float:
+    """ТВТ по Janmahasatian: рабочая формула, считается от ИМТ."""
+    intercept, slope = (6680.0, 216.0) if sex == "m" else (8780.0, 244.0)
+    return 9270.0 * weight_kg / (intercept + slope * bmi)
+
+
+def lean_weight_james(sex: str, weight_kg: float, height_cm: float) -> float:
+    """ТВТ по Джеймсу: запасная формула.
+
+    Рост здесь в САНТИМЕТРАХ — так она и опубликована. Если подставить метры,
+    второе слагаемое вырастает в 10 000 раз: для 180 см и 130 кг получается
+    −667 511 кг вместо 76 кг.
+    """
+    factor, subtract = (1.1, 128.0) if sex == "m" else (1.07, 148.0)
+    return factor * weight_kg - subtract * (weight_kg / height_cm) ** 2
+
+
+def lean_weight(
+    sex: str, weight_kg: float, height_cm: float, bmi: float
+) -> tuple[float, str]:
+    """ТВТ и ключ формулы, по которой он получен.
+
+    Рабочая формула — Janmahasatian. Запасная (Джеймс) включается тогда, когда
+    первая даёт нефизиологичное число: ноль, минус или больше фактического веса
+    (так бывает у очень низкого ИМТ). Выбор формулы виден в результате, поэтому
+    подмена не остаётся незамеченной.
+    """
+    value = lean_weight_janmahasatian(sex, weight_kg, bmi)
+    if 0.0 < value < weight_kg:
+        return value, "janmahasatian"
+    return lean_weight_james(sex, weight_kg, height_cm), "james"
+
+
+def _decimal(text: str | None) -> float | None:
+    """Число из поля формы: запятая и точка равноправны, пусто — None."""
+    if text is None:
+        return None
+    text = text.strip().replace(",", ".")
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def _one_decimal(value: float) -> str:
+    """Число по-русски: запятая и один знак после неё (как проценты P-POSSUM)."""
+    return f"{value:.1f}".replace(".", ",")
+
+
+@dataclass(frozen=True)
+class WeightRow:
+    """Строка результата: показатель, число с единицей, формула и источник."""
+
+    title: str
+    value: str
+    formula: str
+    source: str
+
+
+@dataclass(frozen=True)
+class WeightPanel:
+    """Калькулятор веса на странице: что ввели, что вышло и что не так.
+
+    Пустое поле не ошибка: страница открыта впервые — считать нечего, но и
+    ругаться не на что. Ошибка появляется только на неверный ввод.
+    """
+
+    sex: str = ""
+    height: str = ""
+    weight: str = ""
+    rows: tuple[WeightRow, ...] = ()
+    errors: tuple[str, ...] = ()
+    reported: bool = False
+
+
+def weight_panel(raw: Mapping[str, str]) -> WeightPanel:
+    """Посчитать ИМТ, ИВТ и ТВТ по полям формы (ТЗ-шкалы, раздел о весе).
+
+    ИМТ и ТВТ считаются от НЕокруглённых значений, округляется только вывод:
+    иначе округление уезжает во второе число. Контрольный пример из методички —
+    мужчина 180 см, 130 кг: ИМТ 40,1; ИВТ 80,0 кг; ТВТ 78,5 кг.
+    """
+    sex = raw.get("weight_sex", "")
+    height_text = raw.get("height_cm", "")
+    weight_text = raw.get("weight_kg", "")
+    height_cm = _decimal(height_text)
+    weight_kg = _decimal(weight_text)
+    if sex not in {"m", "w"} and not height_text and not weight_text:
+        return WeightPanel(sex=sex, height=height_text, weight=weight_text)
+
+    errors: list[str] = []
+    if sex not in {"m", "w"}:
+        errors.append("Укажите пол: от него зависят формулы ИВТ и ТВТ.")
+    if height_cm is None:
+        errors.append("Рост: введите число в сантиметрах.")
+    elif not HEIGHT_LIMITS[0] <= height_cm <= HEIGHT_LIMITS[1]:
+        errors.append(
+            f"Рост: допустимо от {HEIGHT_LIMITS[0]:.0f} до {HEIGHT_LIMITS[1]:.0f} см — "
+            "проверьте, что введены сантиметры, а не метры."
+        )
+    if weight_kg is None:
+        errors.append("Вес: введите фактический вес в килограммах.")
+    elif not WEIGHT_LIMITS[0] <= weight_kg <= WEIGHT_LIMITS[1]:
+        errors.append(
+            f"Вес: допустимо от {WEIGHT_LIMITS[0]:.0f} до {WEIGHT_LIMITS[1]:.0f} кг."
+        )
+    panel = WeightPanel(
+        sex=sex, height=height_text, weight=weight_text, errors=tuple(errors), reported=True
+    )
+    if errors:
+        return panel
+
+    bmi = body_mass_index(weight_kg, height_cm)
+    lean, lean_key = lean_weight(sex, weight_kg, height_cm, bmi)
+    rows = (
+        WeightRow(
+            title="ИМТ",
+            value=f"{_one_decimal(bmi)} кг/м²",
+            formula=BMI_FORMULA,
+            source=WEIGHT_SOURCES["bmi"],
+        ),
+        WeightRow(
+            title="ИВТ, идеальный вес тела",
+            value=f"{_one_decimal(ideal_weight(sex, height_cm))} кг",
+            formula=IBW_FORMULA,
+            source=WEIGHT_SOURCES["ibw"],
+        ),
+        WeightRow(
+            title="ТВТ, тощий вес тела",
+            value=f"{_one_decimal(lean)} кг",
+            formula=LEAN_FORMULAS[lean_key],
+            source=WEIGHT_SOURCES[lean_key],
+        ),
+    )
+    return WeightPanel(
+        sex=sex,
+        height=height_text,
+        weight=weight_text,
+        rows=rows,
+        reported=True,
+    )

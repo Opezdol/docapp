@@ -67,6 +67,7 @@ def _render(
             "selected": list(selected),
             "panels": panels,
             "results": results,
+            "weight": calc.weight_panel(answers),
         },
     )
 

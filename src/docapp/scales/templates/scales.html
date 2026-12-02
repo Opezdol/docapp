@@ -26,6 +26,55 @@
   </div>
   {% endif %}
 
+  <div class="card scales-weight">
+    <h2>Вес и дозирование при ожирении</h2>
+    <p class="hint">ИМТ, идеальный и тощий вес тела — расчёт от пола, роста и фактического веса. Формулы и источники указаны рядом с числами.</p>
+
+    <fieldset class="scales-item">
+      <legend>Пол</legend>
+      {% for value, label in [("m", "Мужской"), ("w", "Женский")] %}
+      <label class="scales-option">
+        <input type="radio" name="weight_sex" value="{{ value }}" {% if weight.sex == value %}checked{% endif %}>
+        <span>{{ label }}</span>
+      </label>
+      {% endfor %}
+    </fieldset>
+
+    <div class="scales-weight-fields">
+      <label class="scales-number">
+        <span>Рост, см</span>
+        <input type="text" inputmode="decimal" name="height_cm" value="{{ weight.height }}" placeholder="180">
+      </label>
+      <label class="scales-number">
+        <span>Фактический вес, кг</span>
+        <input type="text" inputmode="decimal" name="weight_kg" value="{{ weight.weight }}" placeholder="130">
+      </label>
+    </div>
+
+    {% if weight.errors %}
+    <ul class="scales-weight-errors">
+      {% for error in weight.errors %}<li>{{ error }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+
+    {% if weight.rows %}
+    <table class="scales-weight-result">
+      <thead>
+        <tr><th>Показатель</th><th>Значение</th><th>Формула и источник</th></tr>
+      </thead>
+      <tbody>
+        {% for row in weight.rows %}
+        <tr>
+          <td>{{ row.title }}</td>
+          <td class="scales-weight-value">{{ row.value }}</td>
+          <td class="scales-weight-formula">{{ row.formula }}<br><small>{{ row.source }}</small></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+
   {% for r in panels %}
   <div class="card scales-scale">
     <input type="checkbox" class="scales-toggle" id="pick-{{ r.scale.key }}"
@@ -98,6 +147,16 @@
     <li>Летальность считается по уравнению Portsmouth: ln(R/(1−R)) = −9,065 + 0,1692 × физиологическая + 0,1550 × операционная. Это прогноз по группе похожих операций, а не индивидуальное предсказание.</li>
     <li>Операционную часть (объём, кровопотеря, содержимое брюшной полости) заполняют по ходу операции; до операции по ней судят о планируемом объёме.</li>
     <li>Шкала служит аудиту и разговору о риске. Тактику она не выбирает.</li>
+  </ul>
+
+  <h3>Вес и дозирование при ожирении</h3>
+  <ul>
+    <li>ИМТ = вес (кг) / рост² (м) — считается от фактического веса.</li>
+    <li>ИВТ = рост (см) − 100 у мужчин, рост (см) − 105 у женщин.</li>
+    <li>ТВТ (Janmahasatian, 2005): 9270 × вес / (6680 + 216 × ИМТ) у мужчин, 9270 × вес / (8780 + 244 × ИМТ) у женщин.</li>
+    <li>Запасная формула Джеймса, рост в сантиметрах: 1,1 × вес − 128 × (вес / рост)² у мужчин, 1,07 × вес − 148 × (вес / рост)² у женщин. Включается сама, когда основная даёт ноль, минус или значение больше фактического веса, — и тогда в результате указана она.</li>
+    <li>Источник: ФАР, «Периоперационное ведение пациентов с сопутствующим морбидным ожирением» (2021); тощий вес — Janmahasatian et al., 2005.</li>
+    <li>Округляется только вывод, до 0,1. ТВТ считается от неокруглённого ИМТ, иначе округление уезжает во второе число.</li>
   </ul>
 
   <h3>Оговорки</h3>
