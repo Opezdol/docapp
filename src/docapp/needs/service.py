@@ -20,6 +20,7 @@ from docapp.needs.catalog import (
     CATEGORY_MEDICAMENTS,
     CATEGORY_SOLUTIONS,
     SOLUTIONS_GROUP,
+    category_of,
 )
 from docapp.needs.catalog_store import SqliteCatalog
 from docapp.needs.store import SqliteNeedsStore
@@ -103,6 +104,126 @@ class NeedsService:
                 )
 
     # ── заявки ────────────────────────────────────────────────────────
+
+    def _split_by_category(self, lines: list[dict]) -> dict[str, list[dict]]:
+        """Разложить строки общей формы по разделам (ADR-0037).
+
+        Раздел выводится из группы препарата в каталоге: «Растворы» — раздел
+        растворов, остальные группы — медикаменты. Незнакомая позиция (нет в
+        каталоге) идёт в медикаменты — как и раньше при пустой группе.
+        """
+        items_by_name = {item.name: item for item in self._catalog.all_items()}
+        grouped: dict[str, list[dict]] = {}
+        for line in lines:
+            name = line.get("item", "")
+            catalog_item = items_by_name.get(name)
+            grp = catalog_item.group if catalog_item else ""
+            category = category_of(grp)
+            grouped.setdefault(category, []).append(
+                {"item": name, "qty": line.get("qty", 0)}
+            )
+        return grouped
+
+    def _ensure_editable(
+        self, base: str, point: str, category: str, week_start: str
+    ) -> None:
+        """Отправленная заявка и закрытая неделя — запрет (ADR-0036).
+
+        Отдельная проверка нужна общей форме: она пишет два раздела сразу, и
+        без неё первый раздел уже сохранился бы, а второй упал.
+        """
+        existing = self._store.get_request(base, point, category, week_start)
+        if existing is not None and existing["status"] != statuses.DRAFT:
+            raise NeedsForbidden(
+                f"Раздел «{category}» точки {point} за неделю {week_start} отправлен — "
+                f"правка закрыта; вернуть его в черновик может старшая сестра"
+            )
+        if self._store.is_closed(base, category, week_start):
+            raise NeedsClosed(
+                f"Неделя {week_start} для базы «{base}» закрыта — правки запрещены"
+            )
+
+    def save_mixed(
+        self,
+        user_id: int,
+        role: str,
+        base: str,
+        point: str,
+        week_start: str,
+        lines: list[dict],
+    ) -> dict:
+        """Сохранить заявку точки из общей формы: строки делятся по разделам.
+
+        Форма у сестры одна (ADR-0037): поиск и список общие, раздел выбирать
+        не нужно. Движок прежний — заявок по-прежнему две (своя у растворов и
+        у медикаментов), поэтому строки раскладываются по группе препарата и
+        каждая часть сохраняется своим save(). Раздел без строк не трогаем:
+        пустая отправленная заявка попала бы в отчёт.
+        """
+        grouped = self._split_by_category(lines)
+        categories = [
+            category
+            for category in (CATEGORY_SOLUTIONS, CATEGORY_MEDICAMENTS)
+            if grouped.get(category)
+        ]
+        if not categories:
+            raise ValueError("В заявке нет ни одной позиции")
+        for category in categories:
+            self._ensure_editable(base, point, category, week_start)
+        saved: dict[str, dict | None] = {
+            CATEGORY_SOLUTIONS: None,
+            CATEGORY_MEDICAMENTS: None,
+        }
+        for category in categories:
+            saved[category] = self.save(
+                user_id, role, base, point, category, week_start, grouped[category]
+            )
+        return saved
+
+    def submit_mixed(
+        self,
+        user_id: int,
+        role: str,
+        base: str,
+        point: str,
+        week_start: str,
+        lines: list[dict],
+    ) -> dict:
+        """Сохранить и отправить оба раздела, представленные в общей форме.
+
+        Возвращает {requests: {раздел: заявка|None}, warnings: [...]} — строки
+        с нулевым количеством помечаются разделом, чтобы сестра видела, где
+        искать позицию.
+        """
+        grouped = self._split_by_category(lines)
+        categories = [
+            category
+            for category in (CATEGORY_SOLUTIONS, CATEGORY_MEDICAMENTS)
+            if grouped.get(category)
+        ]
+        if not categories:
+            raise ValueError("В заявке нет ни одной позиции")
+        for category in categories:
+            self._ensure_editable(base, point, category, week_start)
+        requests: dict[str, dict | None] = {
+            CATEGORY_SOLUTIONS: None,
+            CATEGORY_MEDICAMENTS: None,
+        }
+        warnings: list[str] = []
+        labels = {
+            CATEGORY_SOLUTIONS: "Растворы",
+            CATEGORY_MEDICAMENTS: "Медикаменты",
+        }
+        for category in categories:
+            self.save(
+                user_id, role, base, point, category, week_start, grouped[category]
+            )
+            result = self.submit(user_id, role, base, point, category, week_start)
+            requests[category] = result["request"]
+            warnings.extend(
+                f"«{labels[category]}» {warning}" for warning in result["warnings"]
+            )
+        return {"requests": requests, "warnings": warnings}
 
     def get_for_user(
         self,

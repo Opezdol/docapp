@@ -615,3 +615,128 @@ class TestAnalytics:
             params={"from": WEEK, "to": WEEK},
         )
         assert r.status_code == 403
+
+
+class TestMixedRequest:
+    """Общая форма заявки (ADR-0037): строки делятся по разделам на сервере.
+
+    Форма у сестры одна — одно поисковое поле и один список, поэтому клиент не
+    называет раздел: сервер берёт группу препарата из каталога и сохраняет обе
+    части прежним движком (две заявки, свой отчёт у каждой).
+    """
+
+    def test_save_splits_lines_by_catalog_group(self, client):
+        _login(client, "anna", "anna_pass")
+        r = client.post(
+            "/needs/api/request/mixed",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [
+                    {"item": "Атропин", "qty": 5},
+                    {"item": "Физ 200/250", "qty": 2},
+                ],
+            },
+        )
+        assert r.status_code == 200
+        reqs = r.json()["requests"]
+        assert reqs["solutions"]["category"] == SOL
+        assert [l["item"] for l in reqs["solutions"]["lines"]] == ["Физ 200/250"]
+        assert reqs["solutions"]["lines"][0]["grp"] == "Растворы"
+        assert reqs["medicaments"]["category"] == MED
+        assert [l["item"] for l in reqs["medicaments"]["lines"]] == ["Атропин"]
+
+    def test_absent_section_is_not_created(self, client):
+        """Позиции только одного раздела — второй заявки не появляется."""
+        _login(client, "anna", "anna_pass")
+        r = client.post(
+            "/needs/api/request/mixed",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [{"item": "Атропин", "qty": 3}],
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["requests"]["solutions"] is None
+        r = client.get(
+            "/needs/api/request",
+            params={"base": "Ленская", "point": "травма", "category": SOL, "week": WEEK},
+        )
+        assert r.status_code == 404
+
+    def test_unknown_item_goes_to_medicaments(self, client):
+        _login(client, "anna", "anna_pass")
+        r = client.post(
+            "/needs/api/request/mixed",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [{"item": "НетТакогоПрепарата", "qty": 1}],
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["requests"]["medicaments"] is not None
+        assert r.json()["requests"]["solutions"] is None
+
+    def test_submit_sends_both_sections_and_warns_with_section(self, client):
+        _login(client, "anna", "anna_pass")
+        r = client.post(
+            "/needs/api/request/mixed/submit",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [
+                    {"item": "Атропин", "qty": 0},
+                    {"item": "Физ 200/250", "qty": 4},
+                ],
+            },
+        )
+        assert r.status_code == 200
+        data = r.json()
+        assert data["requests"]["solutions"]["status"] == "sent"
+        assert data["requests"]["medicaments"]["status"] == "sent"
+        assert data["warnings"] == ["«Медикаменты» Атропин: 0"]
+
+    def test_sent_section_blocks_mixed_save_without_partial_write(self, client):
+        """Один раздел отправлен — общая форма не пишет ничего (проверка до записи)."""
+        _login(client, "anna", "anna_pass")
+        client.post(
+            "/needs/api/request/mixed/submit",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [{"item": "Атропин", "qty": 1}],
+            },
+        )
+        r = client.post(
+            "/needs/api/request/mixed",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [
+                    {"item": "Атропин", "qty": 2},
+                    {"item": "Физ 200/250", "qty": 5},
+                ],
+            },
+        )
+        assert r.status_code == 403
+        # растворы не сохранились «наполовину»: заявки нет вовсе
+        r = client.get(
+            "/needs/api/request",
+            params={"base": "Ленская", "point": "травма", "category": SOL, "week": WEEK},
+        )
+        assert r.status_code == 404
+
+    def test_empty_lines_refused(self, client):
+        _login(client, "anna", "anna_pass")
+        r = client.post(
+            "/needs/api/request/mixed",
+            json={"base": "Ленская", "point": "травма", "week": WEEK, "lines": []},
+        )
+        assert r.status_code == 400
+
+    def test_mixed_forbidden_for_doctor(self, client):
+        _login(client, "ivanov", "secret")
+        r = client.post(
+            "/needs/api/request/mixed",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [{"item": "Атропин", "qty": 1}],
+            },
+        )
+        assert r.status_code == 403

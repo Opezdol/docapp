@@ -281,6 +281,18 @@ table.needs-table {
 .needs-point-name { color: #0d47a1; }
 .needs-point-base { color: #5b6470; font-size: .85rem; }
 
+/* Единая форма заявки: группа позиции видна в строке (ADR-0037) */
+.needs-line-group {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #eef2f7;
+  color: #4a4f57;
+  font-size: .78rem;
+}
+/* Строка раздела, который отправлен или закрыт: видно, но правила закрыты */
+.needs-line-locked td { opacity: .6; }
+
 /* Шапка доски старшей: заголовок + ссылка на аналитику */
 .needs-board-header {
   display: flex;

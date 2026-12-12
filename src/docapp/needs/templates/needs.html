@@ -83,15 +83,9 @@
       <span id="needs-point-base" class="needs-point-base"></span>
     </div>
     <form id="needs-form" autocomplete="off">
-      <div class="needs-tabs" role="tablist">
-        <button type="button" class="needs-tab needs-tab-active" data-category="solutions" role="tab" aria-selected="true">Растворы</button>
-        <button type="button" class="needs-tab" data-category="medicaments" role="tab" aria-selected="false">Медикаменты</button>
-      </div>
-
-      <section class="needs-section" data-category="solutions">
-        <h3 class="needs-section-title">Растворы</h3>
+      <section class="needs-section">
         <label class="field">
-          <span>Поиск препарата (растворы)</span>
+          <span>Поиск препарата — растворы и медикаменты</span>
           <input type="text" class="needs-search" placeholder="Найти препарат…" autocomplete="off" disabled>
         </label>
         <div class="needs-search-results" hidden></div>
@@ -99,10 +93,10 @@
         <div class="table-wrap">
           <table class="needs-table">
             <thead>
-              <tr><th>Название</th><th>Ед.</th><th>Количество</th><th></th></tr>
+              <tr><th>Название</th><th>Группа</th><th>Ед.</th><th>Количество</th><th></th></tr>
             </thead>
             <tbody class="needs-lines">
-              <tr><td colspan="4" class="empty">Выберите точку пополнения выше.</td></tr>
+              <tr><td colspan="5" class="empty">Выберите точку пополнения выше.</td></tr>
             </tbody>
           </table>
         </div>
@@ -110,35 +104,8 @@
         <p class="needs-request-status hint"></p>
 
         <div class="needs-actions">
-          <button type="button" class="needs-revert btn" hidden>Вернуть в черновик</button>
-          <button type="button" class="needs-save btn" disabled>Сохранить</button>
-          <button type="button" class="needs-submit primary" disabled>Отправить</button>
-        </div>
-      </section>
-
-      <section class="needs-section" data-category="medicaments" hidden>
-        <h3 class="needs-section-title">Медикаменты</h3>
-        <label class="field">
-          <span>Поиск препарата (медикаменты)</span>
-          <input type="text" class="needs-search" placeholder="Найти препарат…" autocomplete="off" disabled>
-        </label>
-        <div class="needs-search-results" hidden></div>
-
-        <div class="table-wrap">
-          <table class="needs-table">
-            <thead>
-              <tr><th>Название</th><th>Ед.</th><th>Количество</th><th></th></tr>
-            </thead>
-            <tbody class="needs-lines">
-              <tr><td colspan="4" class="empty">Выберите точку пополнения выше.</td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <p class="needs-request-status hint"></p>
-
-        <div class="needs-actions">
-          <button type="button" class="needs-revert btn" hidden>Вернуть в черновик</button>
+          <button type="button" class="needs-revert btn" data-category="solutions" hidden>Вернуть растворы в черновик</button>
+          <button type="button" class="needs-revert btn" data-category="medicaments" hidden>Вернуть медикаменты в черновик</button>
           <button type="button" class="needs-save btn" disabled>Сохранить</button>
           <button type="button" class="needs-submit primary" disabled>Отправить</button>
         </div>

@@ -1,12 +1,19 @@
 /* Потребности (needs.html, analytics.html): форма сестры, доска старшей,
    отчёты. Vanilla JS, без библиотек и CDN (F10); аналитика — в отдельном
    файле needs-analytics.js, общее — в /static/lib/core.js (объект dc).
-   Форма и доска разделены на два раздела — растворы/медикаменты
-   (ТЗ-растворы-медикаменты): у каждого раздела свой поиск по каталогу,
-   свои строки, своя отправка/закрытие/отчёт. Страницы используют один
-   скрипт: needs.html — форма+доска, analytics.html — фильтры и таблица.
-   Роли: форма — nurse/head_nurse/head, доска/отчёты —
-   head_nurse/head (ограничение на уровне шаблона и API). */
+
+   Форма заявки — ОДНА на точку (ADR-0037): одно окно поиска по всему каталогу
+   и один список, где позиция помечена своей группой. Раздел (растворы или
+   медикаменты) выводится из группы препарата и в форме больше не выбирается.
+   Движок прежний: под капотом по-прежнему две заявки — своя у каждого раздела,
+   со своей отправкой, закрытием недели и отчётом (ТЗ-растворы-медикаменты),
+   поэтому сохранение раскладывает строки по разделам само.
+
+   Доска старшей осталась двухсекционной: там разделы нужны, потому что у них
+   разные отчёты и своё закрытие недели.
+
+   Роли: форма — nurse/head_nurse/head, доска/отчёты — head_nurse/head
+   (ограничение на уровне шаблона и API). */
 (function () {
   'use strict';
 
@@ -33,6 +40,11 @@
     { key: 'medicaments', label: 'Медикаменты' },
   ];
   var CATEGORY_LABELS = { solutions: 'Растворы', medicaments: 'Медикаменты' };
+
+  // Раздел строки — по группе препарата из каталога.
+  function categoryOf(group) {
+    return group === SOLUTIONS_GROUP ? 'solutions' : 'medicaments';
+  }
 
   /* ── страница /needs ────────────────────────────────────────────── */
 
@@ -71,39 +83,27 @@
   var week = iso(mondayOfWeek(new Date())); // текущая неделя (пн)
   // Закрытие недель — по базе и разделу: closed[base][category] = true.
   var closed = {};
+  // Статусы точек для цветовой индикации сетки: 'base|point' -> статус.
+  var pointStatusByKey = {};
 
-  // Секции формы: {solutions: Section, medicaments: Section}. Каждая держит
-  // свои строки и режим просмотра (нет/черновик/отправлено — на уровне раздела).
-  var sections = {};
-  CATEGORIES.forEach(function (cat) {
-    if (!formEl) return;
-    var root = formEl.querySelector('.needs-section[data-category="' + cat.key + '"]');
-    if (!root) return;
-    sections[cat.key] = {
-      key: cat.key,
-      label: cat.label,
-      root: root,
-      search: root.querySelector('.needs-search'),
-      results: root.querySelector('.needs-search-results'),
-      linesTbody: root.querySelector('.needs-lines'),
-      status: root.querySelector('.needs-request-status'),
-      saveBtn: root.querySelector('.needs-save'),
-      submitBtn: root.querySelector('.needs-submit'),
-      revertBtn: root.querySelector('.needs-revert'),
-      lines: [],       // выбранные позиции: {item, unit, group, qty}
-      readOnly: false, // просмотр (чужой отправленный / раздел закрыт)
-    };
-  });
-
-  // Активная вкладка раздела и статусы точек для цветовой индикации сетки.
-  var activeCategory = 'solutions';
-  var pointStatusByKey = {};  // 'base|point' -> status для активной категории
-  var tabEls = {};
+  // Единственная форма заявки: строки обеих разделов в одном списке и
+  // загруженные заявки разделов в requests[category].
+  var formSec = null;
   if (formEl) {
-    CATEGORIES.forEach(function (cat) {
-      var tab = formEl.querySelector('.needs-tab[data-category="' + cat.key + '"]');
-      if (tab) tabEls[cat.key] = tab;
-    });
+    var formRoot = formEl.querySelector('.needs-section');
+    if (formRoot) {
+      formSec = {
+        root: formRoot,
+        search: formRoot.querySelector('.needs-search'),
+        results: formRoot.querySelector('.needs-search-results'),
+        linesTbody: formRoot.querySelector('.needs-lines'),
+        status: formRoot.querySelector('.needs-request-status'),
+        saveBtn: formRoot.querySelector('.needs-save'),
+        submitBtn: formRoot.querySelector('.needs-submit'),
+        lines: [],      // {item, unit, group, category, qty}
+        requests: {},   // category -> заявка раздела | null
+      };
+    }
   }
   updateFormCardState(); // исходно точка не выбрана — форма приглушена
 
@@ -146,34 +146,35 @@
     });
   }
 
-  // Статусы точек активной категории — для цветовой индикации сетки точек.
+  // Статусы точек по обоим разделам сразу: в форме разделов нет, поэтому
+  // точка помечается «черновик», если хоть один раздел не отправлен — сестре
+  // важно то, что осталось доделать.
   function loadPointStatus() {
-    return apiFetch('/needs/api/points?category=' + encodeURIComponent(activeCategory) +
-      '&week=' + encodeURIComponent(week)).then(function (data) {
-      if (!data) return;
-      pointStatusByKey = {};
-      (data.points || []).forEach(function (p) {
-        pointStatusByKey[p.base + '|' + p.point] = p.status;
+    pointStatusByKey = {};
+    var jobs = CATEGORIES.map(function (cat) {
+      return apiFetch('/needs/api/points?category=' + encodeURIComponent(cat.key) +
+        '&week=' + encodeURIComponent(week)).then(function (data) {
+        if (!data) return;
+        (data.points || []).forEach(function (p) {
+          var key = p.base + '|' + p.point;
+          pointStatusByKey[key] = mergeStatus(pointStatusByKey[key] || 'none', p.status);
+        });
+      }).catch(function () {
+        // тихо: без индикации можно работать
       });
-      renderPointGrid();
-    }).catch(function () {
-      // тихо: без индикации можно работать
     });
+    pointStatusByKey = {};
+    return Promise.all(jobs).then(function () { renderPointGrid(); });
   }
 
-  // Переключить вкладку раздела: показать нужную секцию и обновить цвета точек.
-  function setActiveCategory(catKey) {
-    if (activeCategory === catKey) return;
-    activeCategory = catKey;
-    CATEGORIES.forEach(function (cat) {
-      if (sections[cat.key]) sections[cat.key].root.hidden = (cat.key !== catKey);
-      if (tabEls[cat.key]) tabEls[cat.key].classList.toggle('needs-tab-active', cat.key === catKey);
-    });
-    loadPointStatus();
+  // Итоговый цвет точки: «черновик» сильнее «отправлено» (осталось доделать).
+  function mergeStatus(a, b) {
+    if (a === 'draft' || b === 'draft') return 'draft';
+    if (a === 'sent' || b === 'sent') return 'sent';
+    return 'none';
   }
 
-  // Сетка точек для медсестры: карточки по базам (без статусов чужих заявок —
-  // API доски медсестре недоступен; сестра видит только названия точек).
+  // Сетка точек для медсестры: карточки по базам.
   function renderPointGrid() {
     if (!pointsEl) return;
     var baseNames = Object.keys(catalog.bases);
@@ -219,7 +220,7 @@
   }
 
   // Выбрать точку: обновить состояние, заголовок и подсветку, очистить поиск
-  // обеих секций и загрузить заявки обоих разделов.
+  // и загрузить заявки обоих разделов.
   function selectPoint(base, point) {
     currentBase = base;
     currentPoint = point;
@@ -243,15 +244,16 @@
         boardCells[ci].classList.toggle('needs-board-active', isOn);
       }
     }
-    CATEGORIES.forEach(function (cat) {
-      var sec = sections[cat.key];
-      if (!sec) return;
-      sec.search.value = '';
-      sec.results.hidden = true;
-      sec.results.innerHTML = '';
-      syncControls(sec); // активировать форму после выбора точки
-    });
-    loadRequests();
+    if (formSec) {
+      formSec.search.value = '';
+      formSec.results.hidden = true;
+      formSec.results.innerHTML = '';
+      formSec.lines = [];
+      formSec.requests = {};
+      renderLines();
+      syncControls();
+    }
+    loadForm();
     scrollToForm();
   }
 
@@ -262,94 +264,102 @@
     formCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  /* ── состояние разделов внутри формы ────────────────────────────── */
+
+  // Что можно делать с разделом на этой точке и неделе (ADR-0036):
+  // закрытая неделя и отправленная заявка — просмотр.
+  function categoryState(catKey) {
+    var req = (formSec && formSec.requests[catKey]) || null;
+    var isClosed = !!(closed[currentBase] && closed[currentBase][catKey]);
+    var status = req ? req.status : 'none';
+    var readOnly = isClosed || status === 'sent';
+    return {
+      request: req,
+      status: status,
+      closed: isClosed,
+      readOnly: readOnly,
+      editable: !readOnly,
+    };
+  }
+
+  // Есть ли в форме хоть один раздел, который можно править.
+  function hasEditableCategory() {
+    return CATEGORIES.some(function (cat) { return categoryState(cat.key).editable; });
+  }
+
   /* ── заявка: загрузка, отрисовка, сохранение, отправка ──────────── */
 
-  // Закрыт ли раздел выбранной базы (из доски или после 409 от save/submit).
-  function isClosedSection(sec) {
-    return !!(closed[currentBase] && closed[currentBase][sec.key]);
-  }
-
-  // Режим просмотра раздела (ADR-0036): отправленную заявку не правит никто,
-  // включая автора и старшую — сначала откат в черновик. Закрытая неделя тоже
-  // просмотр.
-  function computeReadOnly(sec, req) {
-    if (isClosedSection(sec)) return true;
-    return req.status === 'sent';
-  }
-
-  // Текст статуса заявки раздела: чей черновик и что можно делать.
-  function describeRequest(sec, req) {
-    if (req.status === 'sent') {
-      return 'Заявка: отправлена — правки закрыты' +
-        (IS_FULL ? '. Верните её в черновик, чтобы дополнить.' : '; вернуть в черновик может старшая сестра.');
-    }
-    var other = req.author_id && req.author_id !== MY_ID;
-    return 'Заявка: черновик' + (other ? ' — общий, можно дополнить и сохранить' : '');
-  }
-
   // Загрузить заявки обоих разделов точки (два независимых GET).
-  function loadRequests() {
-    CATEGORIES.forEach(function (cat) {
-      if (sections[cat.key]) loadRequest(sections[cat.key]);
-    });
-  }
-
-  // Загрузить заявку раздела точки за неделю: есть → показать (чужая
-  // отправленная — просмотр), 404 (нет заявки или чужой черновик) → пустая
-  // форма. Закрытый раздел — просмотр.
-  function loadRequest(sec) {
+  function loadForm() {
+    if (!formSec) return;
     if (!currentPoint) {
-      sec.lines = [];
-      renderLines(sec);
-      setStatus(sec, 'Выберите точку пополнения.');
+      formSec.lines = [];
+      formSec.requests = {};
+      renderLines();
+      setStatus('Выберите точку пополнения.');
       return;
     }
-    var url = '/needs/api/request?base=' + encodeURIComponent(currentBase) +
-      '&point=' + encodeURIComponent(currentPoint) +
-      '&category=' + encodeURIComponent(sec.key) +
-      '&week=' + encodeURIComponent(week);
-    return apiFetch(url).then(function (req) {
-      if (!req) return;
-      sec.lines = (req.lines || []).map(function (l) {
-        return { item: l.item, unit: l.unit || '', group: l.grp || '', qty: l.qty || 0 };
+    formSec.requests = {};
+    var jobs = CATEGORIES.map(function (cat) {
+      var url = '/needs/api/request?base=' + encodeURIComponent(currentBase) +
+        '&point=' + encodeURIComponent(currentPoint) +
+        '&category=' + encodeURIComponent(cat.key) +
+        '&week=' + encodeURIComponent(week);
+      return apiFetch(url).then(function (req) {
+        formSec.requests[cat.key] = req || null;
+      }).catch(function (err) {
+        if (err.status === 404) {
+          formSec.requests[cat.key] = null; // заявки на эту неделю ещё нет
+          return;
+        }
+        throw err;
       });
-      sec.readOnly = computeReadOnly(sec, req);
-      renderLines(sec);
-      setStatus(sec, describeRequest(sec, req));
-      // Откат в черновик — только старшей сестре и заведующему (needs.manage).
-      if (sec.revertBtn) sec.revertBtn.hidden = !(IS_FULL && req.status === 'sent');
-      if (sec.readOnly && isClosedSection(sec)) {
-        showBanner('Раздел «' + sec.label + '» закрыт для базы «' + currentBase +
-          '» — правки запрещены.', 'warn');
-      }
+    });
+    return Promise.all(jobs).then(function () {
+      applyForm();
     }).catch(function (err) {
-      if (err.status === 404) {
-        // Заявки нет — пустая форма.
-        sec.lines = [];
-        sec.readOnly = isClosedSection(sec);
-        if (sec.revertBtn) sec.revertBtn.hidden = true;
-        renderLines(sec);
-        setStatus(sec, sec.readOnly
-          ? 'Раздел закрыт — правки недоступны.'
-          : 'Заявки на эту неделю ещё нет.');
-        return;
-      }
       showBanner('Ошибка загрузки заявки: ' + err.message, 'error');
     });
   }
 
-  // Отрисовать таблицу выбранных позиций раздела: Название | Ед. | Кол-во | ×.
-  function renderLines(sec) {
-    if (!sec.lines.length) {
-      sec.linesTbody.innerHTML = '<tr><td colspan="4" class="empty">' +
-        'Позиции не выбраны — найдите препарат поиском выше.</td></tr>';
-      syncControls(sec);
+  // Собрать строки обоих разделов в один список и отрисовать форму.
+  function applyForm() {
+    if (!formSec) return;
+    var lines = [];
+    CATEGORIES.forEach(function (cat) {
+      var req = formSec.requests[cat.key];
+      (req && req.lines ? req.lines : []).forEach(function (l) {
+        lines.push({
+          item: l.item,
+          unit: l.unit || '',
+          group: l.grp || '',
+          category: cat.key,
+          qty: l.qty || 0,
+        });
+      });
+    });
+    formSec.lines = lines;
+    renderLines();
+    renderStatus();
+  }
+
+  // Отрисовать общий список: Название | Группа | Ед. | Кол-во | ×.
+  // Строки раздела, который отправлен или закрыт, показываются, но заперты.
+  function renderLines() {
+    if (!formSec) return;
+    if (!formSec.lines.length) {
+      formSec.linesTbody.innerHTML = '<tr><td colspan="5" class="empty">' +
+        'Позиции не выбраны — найдите препарат поиском ниже.</td></tr>';
+      syncControls();
       return;
     }
-    var html = sec.lines.map(function (line, i) {
-      var dis = sec.readOnly ? ' disabled' : '';
-      return '<tr>' +
+    var html = formSec.lines.map(function (line, i) {
+      var readonly = categoryState(line.category).readOnly;
+      var dis = readonly ? ' disabled' : '';
+      var locked = readonly ? ' class="needs-line-locked"' : '';
+      return '<tr' + locked + '>' +
         '<td>' + esc(line.item) + '</td>' +
+        '<td><span class="needs-line-group">' + esc(line.group || CATEGORY_LABELS[line.category]) + '</span></td>' +
         '<td>' + esc(line.unit) + '</td>' +
         '<td><div class="needs-qty-stepper">' +
           '<button type="button" class="needs-qty-btn" data-i="' + i + '" data-delta="-1"' + dis + ' aria-label="Меньше">−</button>' +
@@ -362,193 +372,239 @@
           'aria-label="Удалить"' + dis + '>×</button></td>' +
         '</tr>';
     }).join('');
-    sec.linesTbody.innerHTML = html;
-    syncControls(sec);
+    formSec.linesTbody.innerHTML = html;
+    syncControls();
   }
 
-  // Включить/выключить управление секцией по режиму: неактивно без выбранной
-  // точки или в режиме просмотра (чужой отправленный / раздел закрыт).
-  function syncControls(sec) {
-    var disabled = sec.readOnly || !currentPoint;
-    [sec.search, sec.saveBtn, sec.submitBtn].forEach(function (el) {
+  // Включить/выключить управление формой: без точки — выключено, а если оба
+  // раздела отправлены или закрыты, править нечего.
+  function syncControls() {
+    if (!formSec) return;
+    var disabled = !currentPoint || !hasEditableCategory();
+    [formSec.search, formSec.saveBtn, formSec.submitBtn].forEach(function (el) {
       if (el) el.disabled = disabled;
     });
-  }
-
-  function setStatus(sec, text) {
-    if (sec.status) sec.status.textContent = text;
-  }
-
-  // Собрать строки раздела для API: [{item, qty}] с числами (пустое поле → 0).
-  function collectLines(sec) {
-    var out = [];
-    sec.lines.forEach(function (line, i) {
-      var input = sec.linesTbody.querySelector('.needs-qty[data-i="' + i + '"]');
-      out.push({ item: line.item, qty: input ? parseQty(input.value) : 0 });
-    });
-    return out;
-  }
-
-  // Тело заявки раздела для POST /needs/api/request.
-  function requestPayload(sec) {
-    return {
-      base: currentBase,
-      point: currentPoint,
-      category: sec.key,
-      week: week,
-      lines: collectLines(sec),
-    };
-  }
-
-  // «Сохранить» раздела: POST /needs/api/request со status='draft'.
-  function saveDraft(sec) {
-    if (sec.readOnly || !currentPoint) return;
-    var payload = requestPayload(sec);
-    payload.status = 'draft';
-    sec.saveBtn.disabled = true;
-    apiFetch('/needs/api/request', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }).then(function (data) {
-      if (!data) return;
-      showBanner('Черновик раздела «' + sec.label + '» сохранён.', 'ok');
-      setStatus(sec, 'Заявка: черновик — сохранено');
-      if (IS_FULL && boardEl) loadBoard(); // статус доски мог измениться
-      if (!IS_FULL) loadPointStatus();     // обновить цвет точки у медсестры
-    }).catch(function (err) { showApiError(sec, err); }).finally(function () {
-      sec.saveBtn.disabled = sec.readOnly;
+    // Откат в черновик — только старшей сестре и заведующему (needs.manage),
+    // и только для отправленного раздела.
+    CATEGORIES.forEach(function (cat) {
+      var btn = formSec.root.querySelector('.needs-revert[data-category="' + cat.key + '"]');
+      if (btn) btn.hidden = !(IS_FULL && categoryState(cat.key).status === 'sent');
     });
   }
 
-  // «Отправить» раздела: сохранить draft, затем POST /needs/api/request/submit;
-  // предупреждения о строках с нулевым количеством — из ответа.
-  function submitRequest(sec) {
-    if (sec.readOnly || !currentPoint) return;
-    var payload = requestPayload(sec);
-    payload.status = 'draft';
-    sec.submitBtn.disabled = true;
-    apiFetch('/needs/api/request', {
+  function setStatus(text) {
+    if (formSec && formSec.status) formSec.status.textContent = text;
+  }
+
+  // Статус заявок точки, по разделу: что отправлено, что ещё черновик.
+  function renderStatus() {
+    if (!formSec) return;
+    var parts = CATEGORIES.map(function (cat) {
+      var st = categoryState(cat.key);
+      var text;
+      if (!st.request) {
+        text = st.closed ? 'закрыт, заявки нет' : 'заявки нет';
+      } else if (st.status === 'sent') {
+        text = 'отправлено — правки закрыты';
+      } else {
+        var other = st.request.author_id && st.request.author_id !== MY_ID;
+        text = 'черновик' + (other ? ' — общий, можно дополнить' : '');
+      }
+      if (st.closed) text += ' · раздел закрыт';
+      return CATEGORY_LABELS[cat.key] + ': ' + text;
+    });
+    setStatus(parts.join(' · '));
+  }
+
+  // Все строки формы для API: раздел называть не нужно — сервер разложит их
+  // по группам препаратов и сохранит обе части (ADR-0037).
+  function collectAllLines() {
+    return formSec.lines.map(function (line, i) {
+      var input = formSec.linesTbody.querySelector('.needs-qty[data-i="' + i + '"]');
+      return { item: line.item, qty: input ? parseQty(input.value) : 0 };
+    });
+  }
+
+  function postMixed(path) {
+    return apiFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    }).then(function (data) {
+      body: JSON.stringify({
+        base: currentBase,
+        point: currentPoint,
+        week: week,
+        lines: collectAllLines(),
+      }),
+    });
+  }
+
+  // «…: «Растворы» и «Медикаменты»» — какие разделы затронуты.
+  function sectionsText(requests) {
+    var names = [];
+    CATEGORIES.forEach(function (cat) {
+      if (requests && requests[cat.key]) names.push('«' + cat.label + '»');
+    });
+    return names.length ? ' ' + names.join(' и ') : '';
+  }
+
+  // Обновить индикацию точек и доску после изменения заявки.
+  function afterChange() {
+    if (IS_FULL && boardEl) loadBoard();
+    return loadPointStatus();
+  }
+
+  // «Сохранить»: один запрос — сервер разложит строки по разделам.
+  function saveDraft() {
+    if (!formSec || !currentPoint) return;
+    if (!formSec.lines.length) {
+      showBanner('Сохранять нечего: найдите препарат и укажите количество.', 'warn');
+      return;
+    }
+    formSec.saveBtn.disabled = true;
+    postMixed('/needs/api/request/mixed').then(function (data) {
       if (!data) return;
-      return apiFetch('/needs/api/request/submit', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          base: currentBase, point: currentPoint, category: sec.key, week: week,
-        }),
-      });
-    }).then(function (res) {
+      showBanner('Черновик сохранён' + sectionsText(data.requests) + '.', 'ok');
+      return loadForm();
+    }).then(afterChange).catch(function (err) {
+      showApiError(null, err);
+    }).then(function () {
+      syncControls();
+    });
+  }
+
+  // «Отправить»: сохраняет и отправляет разделы, представленные в форме.
+  function submitRequest() {
+    if (!formSec || !currentPoint) return;
+    if (!formSec.lines.length) {
+      showBanner('Отправлять нечего: найдите препарат и укажите количество.', 'warn');
+      return;
+    }
+    formSec.submitBtn.disabled = true;
+    postMixed('/needs/api/request/mixed/submit').then(function (res) {
       if (!res) return;
       var warnings = (res.warnings || []).filter(Boolean);
-      var msg = 'Заявка раздела «' + sec.label + '» отправлена.';
+      var msg = 'Заявка отправлена' + sectionsText(res.requests) + '.';
       if (warnings.length) {
-        msg = 'Заявка раздела «' + sec.label + '» отправлена. Предупреждение: ' +
-          warnings.length + ' позиций с нулевым количеством: ' +
-          warnings.join(', ') + '.';
+        msg += ' Предупреждение: ' + warnings.length +
+          ' позиций с нулевым количеством: ' + warnings.join(', ') + '.';
       }
       showBanner(msg, warnings.length ? 'warn' : 'ok');
-      return loadRequest(sec); // обновить статус (sent) и режим
+      return loadForm();
+    }).then(afterChange).catch(function (err) {
+      showApiError(null, err);
     }).then(function () {
-      if (IS_FULL && boardEl) loadBoard();
-      if (!IS_FULL) loadPointStatus();
-    }).catch(function (err) { showApiError(sec, err); }).finally(function () {
-      sec.submitBtn.disabled = sec.readOnly;
+      syncControls();
     });
   }
 
-  // «Вернуть в черновик»: старшая открывает отправленную заявку для доработки
-  // любой сестрой (ADR-0036). После отката заявка снова правится всеми.
-  function revertRequest(sec) {
+  // «Вернуть в черновик»: старшая открывает отправленный раздел для доработки
+  // любой сестрой (ADR-0036).
+  function revertSection(catKey) {
     if (!IS_FULL || !currentPoint) return;
-    var ok = window.confirm('Вернуть заявку раздела «' + sec.label + '» точки «' +
-      currentPoint + '» в черновик? Дополнить её сможет любая сестра.');
+    var label = CATEGORY_LABELS[catKey];
+    var ok = window.confirm('Вернуть раздел «' + label + '» точки «' + currentPoint +
+      '» в черновик? Дополнить его сможет любая сестра.');
     if (!ok) return;
-    if (sec.revertBtn) sec.revertBtn.hidden = true;
+    var btn = formSec.root.querySelector('.needs-revert[data-category="' + catKey + '"]');
+    if (btn) btn.hidden = true;
     apiFetch('/needs/api/revert', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        base: currentBase, point: currentPoint, category: sec.key, week: week,
+        base: currentBase, point: currentPoint, category: catKey, week: week,
       }),
     }).then(function (data) {
       if (!data) return;
-      showBanner('Заявка раздела «' + sec.label + '» возвращена в черновик — ' +
-        'дополнить её может любая сестра.', 'ok');
-      return loadRequest(sec);
-    }).then(function () {
-      if (boardEl) loadBoard();
-      loadPointStatus();
-    }).catch(function (err) { showApiError(sec, err); });
+      showBanner('Раздел «' + label + '» возвращён в черновик — дополнить его может ' +
+        'любая сестра.', 'ok');
+      return loadForm();
+    }).then(afterChange).catch(function (err) {
+      showApiError(catKey, err);
+    });
   }
 
   // Показать ошибку API понятным сообщением: 409 — «раздел закрыт»,
   // 403/400 — текст из ответа; закрытый раздел запоминаем (просмотр).
-  function showApiError(sec, err) {
+  function showApiError(catKey, err) {
+    var label = catKey ? '«' + CATEGORY_LABELS[catKey] + '» ' : '';
     if (err.status === 409) {
-      (closed[currentBase] = closed[currentBase] || {})[sec.key] = true;
-      sec.readOnly = true;
-      renderLines(sec);
-      showBanner('Раздел «' + sec.label + '» недели закрыт для базы «' +
+      showBanner('Раздел ' + label + 'недели закрыт для базы «' +
         currentBase + '»: ' + err.message, 'error');
+      if (catKey) {
+        (closed[currentBase] = closed[currentBase] || {})[catKey] = true;
+        renderLines();
+        syncControls();
+      } else {
+        // Какой именно раздел закрыт, общая форма не знает — перечитываем
+        // закрытия и перерисовываем строки по факту.
+        loadClosures().then(function () {
+          renderLines();
+          renderStatus();
+          syncControls();
+        });
+      }
     } else {
       showBanner('Ошибка: ' + err.message, 'error');
     }
   }
 
-  /* ── поиск препаратов по каталогу (внутри раздела) ──────────────── */
+  /* ── поиск препаратов по каталогу (оба раздела сразу) ───────────── */
 
-  // Поиск только по своему разделу: растворы — группа «Растворы»,
-  // медикаменты — все остальные группы. Пустой запрос — весь раздел
-  // (для показа списка по фокусу).
-  function searchMatches(sec, q) {
+  // Поиск по всему каталогу: растворы и медикаменты в одном списке, раздел
+  // виден в подписи позиции. Пустой запрос — весь каталог (список по фокусу).
+  function searchMatches(q) {
     var needle = q.trim().toLowerCase();
+    if (!needle) return catalog.allItems;
     return catalog.allItems.filter(function (item) {
-      if (sec.key === 'solutions') {
-        if (item.group !== SOLUTIONS_GROUP) return false;
-      } else if (item.group === SOLUTIONS_GROUP) {
-        return false;
-      }
-      if (!needle) return true;
       return item.name.toLowerCase().indexOf(needle) !== -1;
     });
   }
 
-  function renderSearchResults(sec, q) {
-    var matches = searchMatches(sec, q);
+  function renderSearchResults(q) {
+    if (!formSec) return;
+    var matches = searchMatches(q);
     if (!matches.length) {
-      sec.results.hidden = true;
-      sec.results.innerHTML = '';
+      formSec.results.hidden = true;
+      formSec.results.innerHTML = '';
       return;
     }
-    sec.results.innerHTML = matches.map(function (item) {
+    formSec.results.innerHTML = matches.map(function (item) {
       return '<button type="button" class="needs-search-item" ' +
         'data-item="' + esc(item.name) + '">' +
         '<span class="needs-search-name">' + esc(item.name) + '</span>' +
         '<span class="needs-search-meta">' + esc(item.unit) + ' · ' + esc(item.group) + '</span>' +
         '</button>';
     }).join('');
-    sec.results.hidden = false;
+    formSec.results.hidden = false;
   }
 
-  // Добавить позицию в список выбранного раздела; дубль — фокус на количество.
-  function addLine(sec, itemName) {
-    var idx = sec.lines.findIndex(function (l) { return l.item === itemName; });
+  // Добавить позицию в список; дубль — фокус на количество. Раздел берётся из
+  // группы препарата; если он отправлен или закрыт — предупреждаем.
+  function addLine(itemName) {
+    var found = catalog.allItems.find(function (i) { return i.name === itemName; });
+    if (!found) return;
+    var catKey = categoryOf(found.group);
+    var state = categoryState(catKey);
+    if (state.readOnly) {
+      showBanner(state.closed
+        ? 'Раздел «' + CATEGORY_LABELS[catKey] + '» закрыт для базы «' + currentBase + '» — правки запрещены.'
+        : 'Раздел «' + CATEGORY_LABELS[catKey] + '» уже отправлен — попросите старшую сестру вернуть его в черновик.',
+        'warn');
+      return;
+    }
+    var idx = formSec.lines.findIndex(function (l) { return l.item === itemName; });
     if (idx === -1) {
-      var found = catalog.allItems.find(function (i) { return i.name === itemName; });
-      sec.lines.push({
+      formSec.lines.push({
         item: itemName,
-        unit: found ? found.unit : '',
-        group: found ? found.group : '',
+        unit: found.unit,
+        group: found.group,
+        category: catKey,
         qty: 1,
       });
-      renderLines(sec);
-      idx = sec.lines.length - 1;
+      renderLines();
+      idx = formSec.lines.length - 1;
     }
-    var input = sec.linesTbody.querySelector('.needs-qty[data-i="' + idx + '"]');
+    var input = formSec.linesTbody.querySelector('.needs-qty[data-i="' + idx + '"]');
     if (input) { input.focus(); input.select(); }
   }
 
@@ -580,17 +636,10 @@
       });
       renderBoardSection(boardSolutionsEl, 'solutions', byBase);
       renderBoardSection(boardMedicamentsEl, 'medicaments', byBase);
-      // Если открытый раздел выбранной точки оказался закрыт — в просмотр.
+      // Если выбранная точка попала в закрытый раздел — обновить режим формы.
       if (currentPoint) {
-        CATEGORIES.forEach(function (cat) {
-          var sec = sections[cat.key];
-          if (sec && !sec.readOnly && isClosedSection(sec)) {
-            sec.readOnly = true;
-            renderLines(sec);
-            showBanner('Раздел «' + sec.label + '» закрыт для базы «' + currentBase +
-              '» — правки запрещены.', 'warn');
-          }
-        });
+        renderLines();
+        renderStatus();
       }
     }).catch(function (err) {
       if (boardSolutionsEl) boardSolutionsEl.innerHTML = '<p class="empty">Доска недоступна: ' + esc(err.message) + '</p>';
@@ -599,6 +648,7 @@
 
   // Доска: секция раздела — сетка точек обеих баз, кнопки закрытия/отчётов.
   function renderBoardSection(el, catKey, byBase) {
+    if (!el) return;
     var html = '';
     Object.keys(catalog.bases).forEach(function (base) {
       var baseCells = (byBase[base] || []).filter(function (c) {
@@ -614,7 +664,9 @@
       } else {
         html += '<div class="needs-board-grid">';
         baseCells.forEach(function (cell) {
-          html += '<button type="button" class="needs-board-cell" ' +
+          var active = (cell.point === currentPoint && cell.base === currentBase)
+            ? ' needs-board-active' : '';
+          html += '<button type="button" class="needs-board-cell' + active + '" ' +
             'data-base="' + esc(cell.base) + '" data-point="' + esc(cell.point) + '">' +
             '<span class="needs-dot ' + esc(cell.status) + '"></span>' +
             '<span class="needs-cell-main">' +
@@ -713,10 +765,10 @@
       }
       showBanner(msg, unsent.length ? 'warn' : 'ok');
       (closed[base] = closed[base] || {})[category] = true;
-      if (base === currentBase && sections[category]) {
-        sections[category].readOnly = true;
-        renderLines(sections[category]);
-        setStatus(sections[category], 'Заявка: просмотр (раздел закрыт)');
+      if (base === currentBase) {
+        renderLines();
+        renderStatus();
+        syncControls();
       }
       loadBoard();
     }).catch(function (err) {
@@ -724,119 +776,116 @@
     });
   }
 
-  // Открыть неделю раздела заново: POST /needs/api/reopen.
+  // Открыть неделю раздела заново: POST /needs/api/reopen. Сервер возвращает
+  // отправленные заявки базы и раздела в черновик (ADR-0036).
   function reopenBase(base, category) {
     var label = CATEGORY_LABELS[category];
     if (!window.confirm('Открыть раздел «' + label + '» недели для базы «' + base +
-      '» заново? Правки и отправка снова станут доступны.')) return;
+      '» заново? Отправленные заявки вернутся в черновик, правки и отправка снова ' +
+      'станут доступны.')) return;
     apiFetch('/needs/api/reopen', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ base: base, category: category, week: week }),
     }).then(function (data) {
       if (!data) return;
-      showBanner('Раздел «' + label + '» недели для базы «' + base + '» открыт заново.', 'ok');
-      if (closed[base]) delete closed[base][category];
-      if (base === currentBase && sections[category]) {
-        return loadRequest(sections[category]); // вернуть режим правки
+      var msg = 'Раздел «' + label + '» недели для базы «' + base + '» открыт заново.';
+      if (data.reverted) {
+        msg += ' Заявок возвращено в черновик: ' + data.reverted + '.';
       }
+      showBanner(msg, 'ok');
+      if (closed[base]) delete closed[base][category];
+      if (base === currentBase) return loadForm();
+    }).then(function () {
       loadBoard();
+      loadPointStatus();
     }).catch(function (err) {
       showBanner('Ошибка переоткрытия недели: ' + err.message, 'error');
     });
   }
 
-  /* ── события формы (по секциям) ─────────────────────────────────── */
+  /* ── события формы ──────────────────────────────────────────────── */
 
-  CATEGORIES.forEach(function (cat) {
-    var sec = sections[cat.key];
-    if (!sec) return;
-
-    sec.search.addEventListener('input', function () {
-      if (sec.readOnly) return;
-      renderSearchResults(sec, sec.search.value);
+  if (formSec) {
+    formSec.search.addEventListener('input', function () {
+      renderSearchResults(formSec.search.value);
     });
 
-    // Фокус на поиске — показать список (весь раздел или по текущему тексту).
-    sec.search.addEventListener('focus', function () {
-      if (sec.readOnly) return;
-      renderSearchResults(sec, sec.search.value);
+    // Фокус на поиске — показать список (весь каталог или по текущему тексту).
+    formSec.search.addEventListener('focus', function () {
+      renderSearchResults(formSec.search.value);
     });
 
     // Клик по найденной позиции — добавить в список; фокус уходит в количество
     // (addLine сам фокусирует поле количества добавленной позиции).
-    sec.results.addEventListener('click', function (e) {
+    formSec.results.addEventListener('click', function (e) {
       var item = e.target.closest('.needs-search-item');
       if (!item) return;
-      addLine(sec, item.getAttribute('data-item'));
-      sec.search.value = '';
-      sec.results.hidden = true;
-      sec.results.innerHTML = '';
+      addLine(item.getAttribute('data-item'));
+      formSec.search.value = '';
+      formSec.results.hidden = true;
+      formSec.results.innerHTML = '';
     });
 
-    // Удаление позиции из списка выбранного раздела.
-    sec.linesTbody.addEventListener('click', function (e) {
+    // Удаление позиции из списка.
+    formSec.linesTbody.addEventListener('click', function (e) {
       var btn = e.target.closest('.needs-remove');
-      if (!btn || sec.readOnly) return;
+      if (!btn || btn.disabled) return;
       var i = parseInt(btn.getAttribute('data-i'), 10);
-      if (isNaN(i) || i < 0 || i >= sec.lines.length) return;
-      sec.lines.splice(i, 1);
-      renderLines(sec);
+      if (isNaN(i) || i < 0 || i >= formSec.lines.length) return;
+      formSec.lines.splice(i, 1);
+      renderLines();
     });
 
     // Кнопки «− / +» количества: изменить значение и синхронизировать состояние.
-    sec.linesTbody.addEventListener('click', function (e) {
+    formSec.linesTbody.addEventListener('click', function (e) {
       var btn = e.target.closest('.needs-qty-btn');
-      if (!btn || sec.readOnly) return;
+      if (!btn || btn.disabled) return;
       var i = parseInt(btn.getAttribute('data-i'), 10);
       var delta = parseInt(btn.getAttribute('data-delta'), 10);
-      if (isNaN(i) || i < 0 || i >= sec.lines.length) return;
-      var input = sec.linesTbody.querySelector('.needs-qty[data-i="' + i + '"]');
+      if (isNaN(i) || i < 0 || i >= formSec.lines.length) return;
+      var input = formSec.linesTbody.querySelector('.needs-qty[data-i="' + i + '"]');
       var qty = parseQty(input ? input.value : '0') + (isNaN(delta) ? 0 : delta);
       if (qty < 0) qty = 0;
-      sec.lines[i].qty = qty;
+      formSec.lines[i].qty = qty;
       if (input) input.value = qty;
     });
 
     // Ввод количества — синхронизировать в состояние строк, чтобы значения
     // не терялись при перерисовке (добавление строки, смена точки и т.п.).
-    sec.linesTbody.addEventListener('input', function (e) {
+    formSec.linesTbody.addEventListener('input', function (e) {
       if (!e.target.classList || !e.target.classList.contains('needs-qty')) return;
       var i = parseInt(e.target.getAttribute('data-i'), 10);
-      if (isNaN(i) || i < 0 || i >= sec.lines.length) return;
-      sec.lines[i].qty = parseQty(e.target.value);
+      if (isNaN(i) || i < 0 || i >= formSec.lines.length) return;
+      formSec.lines[i].qty = parseQty(e.target.value);
     });
 
     // Enter в количестве — вернуть фокус на поиск препарата (следующая позиция).
-    sec.linesTbody.addEventListener('keydown', function (e) {
+    formSec.linesTbody.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter' || !e.target.classList.contains('needs-qty')) return;
       e.preventDefault();
-      sec.search.focus();
+      formSec.search.focus();
     });
 
-    sec.saveBtn.addEventListener('click', function () { saveDraft(sec); });
-    sec.submitBtn.addEventListener('click', function () { submitRequest(sec); });
-    if (sec.revertBtn) {
-      sec.revertBtn.addEventListener('click', function () { revertRequest(sec); });
-    }
-  });
+    formSec.saveBtn.addEventListener('click', function () { saveDraft(); });
+    formSec.submitBtn.addEventListener('click', function () { submitRequest(); });
 
-  // Клик по вкладке — переключить активный раздел.
-  CATEGORIES.forEach(function (cat) {
-    var tab = tabEls[cat.key];
-    if (tab) tab.addEventListener('click', function () { setActiveCategory(cat.key); });
-  });
-
-  // Клик вне блока поиска секции — спрятать её подсказки.
-  document.addEventListener('click', function (e) {
+    // Откат раздела в черновик — своя кнопка на каждый раздел (ADR-0036).
     CATEGORIES.forEach(function (cat) {
-      var sec = sections[cat.key];
-      if (!sec || sec.results.hidden) return;
-      if (!sec.search.contains(e.target) && !sec.results.contains(e.target)) {
-        sec.results.hidden = true;
+      var btn = formSec.root.querySelector('.needs-revert[data-category="' + cat.key + '"]');
+      if (btn) btn.addEventListener('click', function () { revertSection(cat.key); });
+    });
+  }
+
+  // Клик вне блока поиска — спрятать подсказки.
+  if (formSec) {
+    document.addEventListener('click', function (e) {
+      if (formSec.results.hidden) return;
+      if (!formSec.search.contains(e.target) && !formSec.results.contains(e.target)) {
+        formSec.results.hidden = true;
       }
     });
-  });
+  }
 
   /* ── запуск страницы /needs ─────────────────────────────────────── */
 

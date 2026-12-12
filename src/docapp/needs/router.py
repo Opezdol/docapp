@@ -309,6 +309,66 @@ async def save_request(request: Request):
     return {"request": saved}
 
 
+@router.post("/api/request/mixed")
+async def save_request_mixed(request: Request):
+    """Сохранить заявку точки из общей формы: строки делятся по разделам.
+
+    Форма у сестры одна (ADR-0037), а разделы остались прежними, поэтому
+    сервер раскладывает строки по группе препарата и сохраняет обе части.
+    Тело: {base, point, week?, lines: [{item, qty}]}. Ответ —
+    {"requests": {solutions: заявка|null, medicaments: заявка|null}}.
+    """
+    user = _api_user(request)
+    _require_not_doctor(user)
+    body = await request.json()
+    base = str(body.get("base") or "")
+    point = str(body.get("point") or "")
+    if not base or not point:
+        return JSONResponse({"error": "base и point обязательны"}, status_code=400)
+    week = body.get("week") or period.week_start()
+    lines = body.get("lines") or []
+    try:
+        saved = _service(request).save_mixed(
+            user.id, user.role, base, point, week, lines
+        )
+    except NeedsForbidden as exc:
+        return JSONResponse({"error": str(exc)}, status_code=403)
+    except NeedsClosed as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"requests": saved}
+
+
+@router.post("/api/request/mixed/submit")
+async def submit_request_mixed(request: Request):
+    """Сохранить и отправить оба раздела общей формы (ADR-0037).
+
+    Ответ — {"requests": {...}, "warnings": [...]}; предупреждения о строках с
+    нулевым количеством помечены разделом.
+    """
+    user = _api_user(request)
+    _require_not_doctor(user)
+    body = await request.json()
+    base = str(body.get("base") or "")
+    point = str(body.get("point") or "")
+    if not base or not point:
+        return JSONResponse({"error": "base и point обязательны"}, status_code=400)
+    week = body.get("week") or period.week_start()
+    lines = body.get("lines") or []
+    try:
+        result = _service(request).submit_mixed(
+            user.id, user.role, base, point, week, lines
+        )
+    except NeedsForbidden as exc:
+        return JSONResponse({"error": str(exc)}, status_code=403)
+    except NeedsClosed as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return result
+
+
 @router.post("/api/request/submit")
 async def submit_request(request: Request):
     """Отправить заявку раздела (nurse+): статус 'sent' + предупреждения о нулевых строках.
