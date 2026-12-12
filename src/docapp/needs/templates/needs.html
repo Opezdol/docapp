@@ -77,7 +77,11 @@
 
   {% if user.role != 'doctor' %}
   <div class="card needs-form-card{% if user.role in ('head_nurse', 'head') %} needs-form-hidden{% endif %}" id="needs-form-card">
-    <h2>Заявка на неделю <span id="needs-current-point" class="needs-current-point"></span></h2>
+    <h2>Заявка на неделю</h2>
+    <div id="needs-point-bar" class="needs-point-bar" hidden>
+      Точка: <strong id="needs-point-name" class="needs-point-name"></strong>
+      <span id="needs-point-base" class="needs-point-base"></span>
+    </div>
     <form id="needs-form" autocomplete="off">
       <div class="needs-tabs" role="tablist">
         <button type="button" class="needs-tab needs-tab-active" data-category="solutions" role="tab" aria-selected="true">Растворы</button>

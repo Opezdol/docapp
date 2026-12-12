@@ -47,7 +47,9 @@
 
   var bannerEl = document.getElementById('needs-banner');
   var pointsEl = document.getElementById('needs-points');
-  var currentPointEl = document.getElementById('needs-current-point');
+  var currentPointEl = document.getElementById('needs-point-name');
+  var currentBaseEl = document.getElementById('needs-point-base');
+  var pointBarEl = document.getElementById('needs-point-bar');
   var boardEl = document.getElementById('needs-board');
   var boardSolutionsEl = document.getElementById('needs-board-solutions');
   var boardMedicamentsEl = document.getElementById('needs-board-medicaments');
@@ -191,7 +193,8 @@
       html += '<h3>' + esc(base) + badges + '</h3>';
       html += '<div class="needs-board-grid">';
       points.forEach(function (point) {
-        var active = point === currentPoint ? ' needs-point-active' : '';
+        // Точки с одинаковым названием бывают в обеих базах — сравниваем пару.
+        var active = (point === currentPoint && base === currentBase) ? ' needs-point-active' : '';
         var status = pointStatusByKey[base + '|' + point] || 'none';
         html += '<button type="button" class="needs-point-cell' + active + '" ' +
           'data-base="' + esc(base) + '" data-point="' + esc(point) + '">' +
@@ -221,8 +224,24 @@
     currentPoint = point;
     showFormCard();
     updateFormCardState();
-    if (currentPointEl) currentPointEl.textContent = point ? ('— ' + point) : '';
-    if (pointsEl) renderPointGrid();
+    // Закреплённая строка над формой: видно, в какую точку пишем, даже когда
+    // сетка точек прокручена вверх.
+    if (currentPointEl) currentPointEl.textContent = point || '';
+    if (currentBaseEl) currentBaseEl.textContent = base ? ('база ' + base) : '';
+    if (pointBarEl) pointBarEl.hidden = !point;
+    if (pointsEl) {
+      pointsEl.classList.toggle('needs-points-selected', !!point);
+      renderPointGrid();
+    }
+    // На доске старшей точку тоже помечаем — она там и выбирается.
+    if (boardEl) {
+      var boardCells = boardEl.querySelectorAll('.needs-board-cell');
+      for (var ci = 0; ci < boardCells.length; ci++) {
+        var isOn = boardCells[ci].getAttribute('data-point') === point &&
+          boardCells[ci].getAttribute('data-base') === base;
+        boardCells[ci].classList.toggle('needs-board-active', isOn);
+      }
+    }
     CATEGORIES.forEach(function (cat) {
       var sec = sections[cat.key];
       if (!sec) return;
@@ -232,6 +251,14 @@
       syncControls(sec); // активировать форму после выбора точки
     });
     loadRequests();
+    scrollToForm();
+  }
+
+  // Прокрутить к форме после выбора точки: на телефоне сетка занимает экран
+  // целиком, и без этого кажется, что нажатие ничего не сделало.
+  function scrollToForm() {
+    if (!formCardEl || typeof formCardEl.scrollIntoView !== 'function') return;
+    formCardEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   /* ── заявка: загрузка, отрисовка, сохранение, отправка ──────────── */

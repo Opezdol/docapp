@@ -234,15 +234,52 @@ table.needs-table {
 }
 .needs-point-cell:active { background: #eef2f7; }
 
+/* Выбранная точка: толстая рамка, тень и заливка — видно с одного взгляда.
+   Остальные ячейки на время выбора приглушаются. */
 .needs-point-active {
-  border-color: #1565c0;
-  background: #e8f0fb;
-  color: #1565c0;
+  border: 3px solid #1565c0;
+  background: #e3edfb;
+  color: #0d47a1;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px #fff, 0 2px 10px rgba(21, 101, 192, .28);
+  position: relative;
+}
+.needs-point-active::after {
+  content: "выбрана";
+  position: absolute;
+  top: -9px;
+  right: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #1565c0;
+  color: #fff;
+  font-size: .62rem;
   font-weight: 600;
+  letter-spacing: .02em;
+}
+.needs-points.needs-points-selected .needs-point-cell:not(.needs-point-active) {
+  opacity: .55;
+}
+.needs-board-cell.needs-board-active {
+  border: 3px solid #1565c0;
+  background: #e3edfb;
+  box-shadow: 0 0 0 2px #fff, 0 2px 10px rgba(21, 101, 192, .28);
 }
 
-/* Подпись выбранной точки в заголовке формы заявки */
-.needs-current-point { font-weight: 600; color: #1565c0; }
+/* Закреплённая строка «Точка: … база …» над формой заявки */
+.needs-point-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-left: 4px solid #1565c0;
+  border-radius: 6px;
+  background: #eef4fe;
+  font-size: .95rem;
+}
+.needs-point-name { color: #0d47a1; }
+.needs-point-base { color: #5b6470; font-size: .85rem; }
 
 /* Шапка доски старшей: заголовок + ссылка на аналитику */
 .needs-board-header {
