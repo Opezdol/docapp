@@ -460,18 +460,8 @@ class TestSectionsIndependent:
         assert "Атропин" not in r.text
         _logout(client)
 
-        # медсестра: правка закрытых медикаментов — 409; растворы не закрыты, но
-        # заявка отправлена, поэтому старшая сначала возвращает её в черновик
-        # (ADR-0036) — и это ещё одно доказательство независимости разделов.
-        _login(client, "elena", "elena_pass")
-        r = client.post(
-            "/needs/api/revert",
-            json={"base": "Ленская", "point": "травма", "category": SOL, "week": WEEK},
-        )
-        assert r.status_code == 200
-        assert r.json()["request"]["status"] == "draft"
-        _logout(client)
-
+        # медсестра: правка закрытых медикаментов — 409, растворов — 200
+        # (свою отправленную заявку автор правит, как на проде, — ADR-0038)
         _login(client, "anna", "anna_pass")
         r = client.post(
             "/needs/api/request",

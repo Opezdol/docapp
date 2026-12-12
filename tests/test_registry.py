@@ -96,7 +96,7 @@ class TestModuleContract:
             "signatures": 1,
             "records": 4,
             "wiki": 2,
-            "needs": 2,
+            "needs": 3,
             "duty": 1,
         }
 

@@ -237,30 +237,40 @@ def closed_sections(request: Request):
 
 @router.get("/api/points")
 def points_status(request: Request):
-    """Статусы точек раздела (nurse+): для цветовой индикации в сетке точек.
+    """Статусы точек раздела (nurse+): для сетки точек.
 
-    Медсестра видит свой черновик/отправленную и чужие отправленные; чужой
-    черновик скрыт (none). Обязателен параметр category.
+    К ячейкам service.points_for_user добавлены ФИО автора заявки и признак
+    «точка открыта старшей для дополнения» — по ним интерфейс решает, помечать
+    ли точку занятой (ADR-0038). Обязателен параметр category.
     """
     user = _api_user(request)
     _require_not_doctor(user)
     category = _valid_category(request.query_params.get("category"))
     week = request.query_params.get("week") or period.week_start()
-    return {
-        "points": _service(request).points_for_user(user.id, user.role, category, week),
-        "category": category,
-        "week": week,
-    }
+    service = _service(request)
+    cells = service.points_for_user(user.id, user.role, category, week)
+    employees = request.app.state.employees
+    opened = {(info["base"], info["point"]): info for info in service.open_points(week)}
+    for cell in cells:
+        author_id = cell.get("author_id")
+        author = employees.get_by_id(author_id) if author_id is not None else None
+        cell["author_name"] = author.full_name if author else None
+        info = opened.get((cell["base"], cell["point"]))
+        opener = employees.get_by_id(info["opened_by"]) if info else None
+        cell["opened"] = bool(info)
+        cell["opened_by_name"] = opener.full_name if opener else None
+    return {"points": cells, "category": category, "week": week}
 
 
 # ── заявки ──────────────────────────────────────────────────────────
 
 @router.get("/api/request")
 def get_request(request: Request):
-    """Заявка точки раздела за неделю с учётом прав (nurse+): 404, если недоступна.
+    """Заявка точки раздела за неделю (nurse+): 404, если её нет.
 
-    Медсестра видит свою заявку и чужие отправленные; чужой черновик
-    скрыт (404). head_nurse/head видят любую. Обязателен параметр category.
+    Состав виден всем, кому доступен раздел, — включая чужой черновик: по нему
+    видно, что точка занята (ADR-0038). Право правки отдаётся отдельным полем
+    `can_edit`, чтобы интерфейс не повторял правила сервиса.
     """
     user = _api_user(request)
     _require_not_doctor(user)
@@ -271,9 +281,13 @@ def get_request(request: Request):
     if not base or not point:
         raise HTTPException(status_code=400, detail="Параметры base и point обязательны")
     week = params.get("week") or period.week_start()
-    result = _service(request).get_for_user(user.id, user.role, base, point, category, week)
+    service = _service(request)
+    result = service.get_for_user(user.id, user.role, base, point, category, week)
     if result is None:
         raise HTTPException(status_code=404, detail="Заявка не найдена")
+    result["can_edit"] = service.can_edit(
+        user.id, user.role, base, point, category, week
+    )
     return result
 
 
@@ -456,12 +470,12 @@ async def reopen_week(request: Request):
     return result
 
 
-@router.post("/api/revert")
-async def revert_request(request: Request):
-    """Вернуть отправленную заявку точки в черновик (только head_nurse/head).
+@router.post("/api/open-point")
+async def open_point(request: Request):
+    """Открыть точку для дополнения другой сестрой (только head_nurse/head).
 
-    Тело: {base, point, category, week?}. Ответ — {"request": {...}}.
-    После отката заявку может дополнить любая сестра (ADR-0036).
+    Тело: {base, point, week?}. Точка открывается целиком (оба раздела, ADR-0038).
+    Отметка снимается сама, когда сестра нажмёт «Сохранить» или «Отправить».
     """
     user = _api_user(request)
     _require_full(user)
@@ -470,19 +484,14 @@ async def revert_request(request: Request):
     point = str(body.get("point") or "")
     if not base or not point:
         return JSONResponse({"error": "base и point обязательны"}, status_code=400)
-    category = _valid_category(body.get("category"))
     week = body.get("week") or period.week_start()
     try:
-        reverted = _service(request).revert(
-            user.id, user.role, base, point, category, week
-        )
+        result = _service(request).open_point(user.id, user.role, base, point, week)
     except NeedsForbidden as exc:
         return JSONResponse({"error": str(exc)}, status_code=403)
-    except NeedsClosed as exc:
-        return JSONResponse({"error": str(exc)}, status_code=409)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
-    return {"request": reverted}
+    return result
 
 
 # ── отчёт-форма для аптеки ──────────────────────────────────────────

@@ -293,7 +293,7 @@ class TestRequests:
         assert r.status_code == 403
 
     def test_shared_draft_editable_sent_locked_and_revert(self, client):
-        """Черновик общий для сестёр, отправленная закрыта, откат — у старшей (ADR-0036)."""
+        """Занятая точка: состав виден, править нельзя; старшая открывает (ADR-0038)."""
         _login(client, "anna", "anna_pass")
         r = client.post(
             "/needs/api/request",
@@ -312,15 +312,16 @@ class TestRequests:
         )
         client.app.state.employees.add(other)
         _login(client, "masha", "masha_pass")
-        # чужой черновик виден и дополняется — черновик общий
+        # состав чужого черновика виден, но править нельзя
         r = client.get(
             "/needs/api/request",
             params={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
         )
         assert r.status_code == 200
         assert r.json()["status"] == "draft"
+        assert r.json()["can_edit"] is False
         anna = client.app.state.employees.get_by_login("anna")
-        assert r.json()["author_id"] == anna.id  # автор первого сохранения
+        assert r.json()["author_id"] == anna.id
         r = client.post(
             "/needs/api/request",
             json={
@@ -328,40 +329,39 @@ class TestRequests:
                 "lines": [{"item": "Атропин", "qty": 9}],
             },
         )
-        assert r.status_code == 200
-        assert r.json()["request"]["lines"][0]["qty"] == 9
-        # откат отправленной — не её право
-        client.post(
-            "/needs/api/request/submit",
-            json={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
-        )
-        r = client.post(
-            "/needs/api/revert",
-            json={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
-        )
         assert r.status_code == 403
-        # отправленную не правит никто
+        # сетка точек: точка помечена «занята» с фамилией автора
+        r = client.get("/needs/api/points", params={"category": MED, "week": WEEK})
+        cell = [p for p in r.json()["points"]
+                if p["base"] == "Ленская" and p["point"] == "травма"][0]
+        assert cell["status"] == "draft"
+        assert cell["can_edit"] is False
+        assert cell["author_name"] == "Сидорова Анна Петровна"
+        assert cell["opened"] is False
+        # открыть точку сестра не может
         r = client.post(
-            "/needs/api/request",
-            json={
-                "base": "Ленская", "point": "травма", "category": MED, "week": WEEK,
-                "lines": [{"item": "Атропин", "qty": 3}],
-            },
+            "/needs/api/open-point",
+            json={"base": "Ленская", "point": "травма", "week": WEEK},
         )
         assert r.status_code == 403
         client.post("/logout")
 
-        # старшая возвращает в черновик — и снова можно дополнять
+        # старшая открывает точку — и сестра дополняет чужой черновик
         _login(client, "elena", "elena_pass")
         r = client.post(
-            "/needs/api/revert",
-            json={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
+            "/needs/api/open-point",
+            json={"base": "Ленская", "point": "травма", "week": WEEK},
         )
         assert r.status_code == 200
-        assert r.json()["request"]["status"] == "draft"
+        assert r.json()["opened"] is True
         client.post("/logout")
 
-        _login(client, "anna", "anna_pass")
+        _login(client, "masha", "masha_pass")
+        r = client.get(
+            "/needs/api/request",
+            params={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
+        )
+        assert r.json()["can_edit"] is True
         r = client.post(
             "/needs/api/request",
             json={
@@ -371,6 +371,12 @@ class TestRequests:
         )
         assert r.status_code == 200
         assert len(r.json()["request"]["lines"]) == 2
+        # сохранение «забрало» точку: отметка снята, третья сестра уже не войдёт
+        r = client.get("/needs/api/points", params={"category": MED, "week": WEEK})
+        cell = [p for p in r.json()["points"]
+                if p["base"] == "Ленская" and p["point"] == "травма"][0]
+        assert cell["opened"] is False
+        assert cell["can_edit"] is False
 
     def test_closed_week_blocks_save(self, client):
         _login(client, "elena", "elena_pass")
@@ -467,9 +473,7 @@ class TestCloseReopen:
         client.post("/needs/api/close", json={"base": "Ленская", "category": MED, "week": WEEK})
         r = client.post("/needs/api/reopen", json={"base": "Ленская", "category": MED, "week": WEEK})
         assert r.status_code == 200
-        assert r.json()["reopened"] is True
-        # заявок в этом тесте нет — откатывать нечего
-        assert r.json()["reverted"] == 0
+        assert r.json() == {"reopened": True}
 
     def test_nurse_cannot_close(self, client):
         _login(client, "anna", "anna_pass")
@@ -694,16 +698,23 @@ class TestMixedRequest:
         assert data["requests"]["medicaments"]["status"] == "sent"
         assert data["warnings"] == ["«Медикаменты» Атропин: 0"]
 
-    def test_sent_section_blocks_mixed_save_without_partial_write(self, client):
-        """Один раздел отправлен — общая форма не пишет ничего (проверка до записи)."""
+    def test_busy_point_blocks_mixed_save_without_partial_write(self, client):
+        """Точку ведёт другая сестра — общая форма не пишет ничего (проверка до записи)."""
         _login(client, "anna", "anna_pass")
         client.post(
-            "/needs/api/request/mixed/submit",
+            "/needs/api/request/mixed",
             json={
                 "base": "Ленская", "point": "травма", "week": WEEK,
                 "lines": [{"item": "Атропин", "qty": 1}],
             },
         )
+        client.post("/logout")
+        other = Employee(
+            last_name="Козлова", first_name="Мария", role=NURSE,
+            login="masha", password_hash=hash_password("masha_pass"),
+        )
+        client.app.state.employees.add(other)
+        _login(client, "masha", "masha_pass")
         r = client.post(
             "/needs/api/request/mixed",
             json={

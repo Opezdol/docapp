@@ -125,23 +125,25 @@ class NeedsService:
         return grouped
 
     def _ensure_editable(
-        self, base: str, point: str, category: str, week_start: str
+        self,
+        user_id: int,
+        role: str,
+        base: str,
+        point: str,
+        category: str,
+        week_start: str,
     ) -> None:
-        """Отправленная заявка и закрытая неделя — запрет (ADR-0036).
+        """Проверить оба запрета до записи (ADR-0038).
 
-        Отдельная проверка нужна общей форме: она пишет два раздела сразу, и
-        без неё первый раздел уже сохранился бы, а второй упал.
+        Нужно общей форме: она пишет два раздела сразу, и без общей проверки
+        первый раздел уже сохранился бы, а второй упал на «неделя закрыта» или
+        «точку ведёт другая сестра».
         """
-        existing = self._store.get_request(base, point, category, week_start)
-        if existing is not None and existing["status"] != statuses.DRAFT:
-            raise NeedsForbidden(
-                f"Раздел «{category}» точки {point} за неделю {week_start} отправлен — "
-                f"правка закрыта; вернуть его в черновик может старшая сестра"
-            )
         if self._store.is_closed(base, category, week_start):
             raise NeedsClosed(
                 f"Неделя {week_start} для базы «{base}» закрыта — правки запрещены"
             )
+        self._require_edit_right(user_id, role, base, point, category, week_start)
 
     def save_mixed(
         self,
@@ -169,15 +171,19 @@ class NeedsService:
         if not categories:
             raise ValueError("В заявке нет ни одной позиции")
         for category in categories:
-            self._ensure_editable(base, point, category, week_start)
+            self._ensure_editable(user_id, role, base, point, category, week_start)
         saved: dict[str, dict | None] = {
             CATEGORY_SOLUTIONS: None,
             CATEGORY_MEDICAMENTS: None,
         }
         for category in categories:
             saved[category] = self.save(
-                user_id, role, base, point, category, week_start, grouped[category]
+                user_id, role, base, point, category, week_start,
+                grouped[category], consume_open=False,
             )
+        # Кто сохранил — тот и «забрал» точку: отметка старшей снимается, и
+        # дальше её правит автор (ADR-0038).
+        self._store.close_open_point(base, point, week_start)
         return saved
 
     def submit_mixed(
@@ -204,7 +210,7 @@ class NeedsService:
         if not categories:
             raise ValueError("В заявке нет ни одной позиции")
         for category in categories:
-            self._ensure_editable(base, point, category, week_start)
+            self._ensure_editable(user_id, role, base, point, category, week_start)
         requests: dict[str, dict | None] = {
             CATEGORY_SOLUTIONS: None,
             CATEGORY_MEDICAMENTS: None,
@@ -216,13 +222,18 @@ class NeedsService:
         }
         for category in categories:
             self.save(
-                user_id, role, base, point, category, week_start, grouped[category]
+                user_id, role, base, point, category, week_start,
+                grouped[category], consume_open=False,
             )
-            result = self.submit(user_id, role, base, point, category, week_start)
+            result = self.submit(
+                user_id, role, base, point, category, week_start, consume_open=False
+            )
             requests[category] = result["request"]
             warnings.extend(
                 f"«{labels[category]}» {warning}" for warning in result["warnings"]
             )
+        # Отправка — второе «забрал точку»: отметка старшей снимается (ADR-0038).
+        self._store.close_open_point(base, point, week_start)
         return {"requests": requests, "warnings": warnings}
 
     def get_for_user(
@@ -234,14 +245,58 @@ class NeedsService:
         category: str,
         week_start: str,
     ) -> dict | None:
-        """Заявка раздела (ТЗ F4, ADR-0036).
+        """Заявка раздела для показа (ТЗ F4, ADR-0038).
 
-        Черновик общий для сестёр: старшая возвращает отправленную заявку в
-        черновик, и дополнить её может любая сестра, а не только автор. Поэтому
-        заявка видна всем, кому доступен раздел; user_id и role остаются в
-        подписи ради точек вызова и будущих ограничений по роли.
+        Видно всем, кому доступен раздел: состав чужого черновика открыт — по
+        нему видно, что точка занята и что в ней за позиции. Право менять
+        считает `can_edit`, а не видимость; черновик чужой сестры правит только
+        она сама, старшая, заведующий или сестра, которой точку открыли.
         """
         return self._store.get_request(base, point, category, week_start)
+
+    def can_edit(
+        self,
+        user_id: int,
+        role: str,
+        base: str,
+        point: str,
+        category: str,
+        week_start: str,
+    ) -> bool:
+        """Может ли пользователь сохранять/отправлять заявку раздела (ADR-0038).
+
+        Полные роли — всегда; автор — свою; любая сестра — пока старшая открыла
+        точку для дополнения; новая заявка — любая сестра (создание черновика).
+        """
+        if self._has_full_rights(role):
+            return True
+        request = self._store.get_request(base, point, category, week_start)
+        if request is None:
+            return True
+        if request["author_id"] == user_id:
+            return True
+        return self._store.open_point_info(base, point, week_start) is not None
+
+    def _require_edit_right(
+        self,
+        user_id: int,
+        role: str,
+        base: str,
+        point: str,
+        category: str,
+        week_start: str,
+    ) -> None:
+        """Запрет на чужой черновик: «точку ведёт другая сестра» (ADR-0038)."""
+        if self.can_edit(user_id, role, base, point, category, week_start):
+            return
+        existing = self._store.get_request(base, point, category, week_start)
+        author = existing["author_id"] if existing else None
+        raise NeedsForbidden(
+            f"Точку «{point}» уже ведёт другая сестра — дополнить её может автор "
+            f"заявки, старшая сестра, заведующий или сестра, которой старшая "
+            f"открыла точку"
+            + (f" (автор — сотрудник #{author})" if author else "")
+        )
 
     def points_for_user(
         self,
@@ -250,11 +305,11 @@ class NeedsService:
         category: str,
         week_start: str | None = None,
     ) -> list[dict]:
-        """Статусы всех точек раздела с точки зрения пользователя (цветовая индикация).
+        """Статусы точек раздела для сетки точек (ADR-0038).
 
-        Для медсестры: своя заявка — draft/sent, чужая отправленная — sent,
-        чужой черновик и отсутствие заявки — 'none' (как get_for_user).
-        head_nurse/head видят всё (как board, но без авторства).
+        Статус отдаётся по факту: черновик другой сестры тоже виден — по нему
+        точка и помечается «занята». К статусу добавлены автор заявки и право
+        правки для этого пользователя, чтобы интерфейс не повторял правила.
         """
         self._validate_category(category)
         week_start = week_start or period.week_start()
@@ -268,7 +323,12 @@ class NeedsService:
                     {
                         "base": base,
                         "point": point,
+                        "category": category,
                         "status": request["status"] if request else statuses.NONE,
+                        "author_id": request["author_id"] if request else None,
+                        "can_edit": self.can_edit(
+                            user_id, role, base, point, category, week_start
+                        ),
                     }
                 )
         return cells
@@ -283,38 +343,28 @@ class NeedsService:
         week_start: str,
         lines: list[dict],
         status: str = statuses.DRAFT,
+        consume_open: bool = True,
     ) -> dict:
         """Создать или отредактировать заявку раздела; возвращает полную заявку.
 
-        Права: автор заявки или полная роль (needs.manage); новая заявка
-        создаётся медсестрой или полной ролью. Закрытая неделя — NeedsClosed.
-        F9: при правке существующей заявки исходный автор сохраняется
-        (store.save_request перезаписывает author_id, поэтому автор
-        вычисляется здесь). Строки проходят _snapshot_lines и проверку
-        соответствия разделу (растворы ↔ группа «Растворы»).
+        Права: автор заявки, полная роль (needs.manage) или сестра, которой
+        старшая открыла точку (ADR-0038); новая заявка создаётся медсестрой или
+        полной ролью. Закрытая неделя — NeedsClosed. Правка отправленной
+        возвращает её в черновик — как было на проде. F9: при правке
+        существующей заявки исходный автор сохраняется (store.save_request
+        перезаписывает author_id, поэтому автор вычисляется здесь). Строки
+        проходят _snapshot_lines и проверку соответствия разделу
+        (растворы ↔ группа «Растворы»).
         """
         self._validate_category(category)
         existing = self._store.get_request(base, point, category, week_start)
-        # Закрытая неделя — самый сильный запрет: его и называем первым, иначе
-        # «уже отправлена» скрыло бы настоящую причину отказа.
+        # Закрытая неделя — самый сильный запрет: его и называем первым.
         if self._store.is_closed(base, category, week_start):
             raise NeedsClosed(
                 f"Неделя {week_start} для базы «{base}» закрыта — правки запрещены"
             )
+        self._require_edit_right(user_id, role, base, point, category, week_start)
         if existing is not None:
-            # Правка существующей заявки (ADR-0036): только черновик, и его
-            # может дополнить любая сестра — не только автор. Отправленную
-            # в работу возвращает откат (revert), а не правка.
-            if not statuses.REQUEST.can(existing["status"], statuses.EDIT, role):
-                raise NeedsForbidden(
-                    f"Заявка {base}/{point} за неделю {week_start} отправлена — "
-                    f"правка закрыта; вернуть её в черновик может старшая сестра"
-                )
-            if role != NURSE and not self._has_full_rights(role):
-                raise NeedsForbidden(
-                    f"Правка заявки ({base}/{point}, {week_start}) доступна "
-                    f"медсестре, старшей сестре или заведующему"
-                )
             author_id = existing["author_id"]  # F9: исходного автора не трогаем
         else:
             # Новая заявка: автор — сам пользователь (медсестра или полная роль).
@@ -330,6 +380,11 @@ class NeedsService:
         )
         saved = self._store.get_request(base, point, category, week_start)
         assert saved is not None  # заявка только что сохранена
+        # Сохранение «забирает» точку: отметка старшей снимается (ADR-0038).
+        # Общая форма пишет два раздела и снимает отметку один раз в конце,
+        # поэтому ей consume_open=False.
+        if consume_open:
+            self._store.close_open_point(base, point, week_start)
         return saved
 
     def submit(
@@ -340,14 +395,13 @@ class NeedsService:
         point: str,
         category: str,
         week_start: str,
+        consume_open: bool = True,
     ) -> dict:
         """Отправить заявку раздела (статус 'sent'); возвращает заявку и предупреждения.
 
-        Отправить может любая сестра: черновик общий (ADR-0036). Закрытая
-        неделя — NeedsClosed. Повторная отправка уже отправленной заявки —
-        NeedsForbidden: сначала старшая возвращает её в черновик.
-        Строки с qty == 0 не блокируют отправку (ТЗ F3/F4) — они попадают
-        в warnings как 'item: 0'.
+        Отправить может автор, полная роль или сестра, которой старшая открыла
+        точку (ADR-0038). Закрытая неделя — NeedsClosed. Строки с qty == 0 не
+        блокируют отправку (ТЗ F3/F4) — они попадают в warnings как 'item: 0'.
         """
         request = self._store.get_request(base, point, category, week_start)
         if request is None:
@@ -359,16 +413,15 @@ class NeedsService:
             raise NeedsClosed(
                 f"Неделя {week_start} для базы «{base}» закрыта — отправка запрещена"
             )
-        # Переход «черновик → отправлено» объявлен в needs/statuses (ADR-0018):
-        # из отправленной заявки отправлять нечего, и это видно по таблице.
-        if not statuses.REQUEST.can(request["status"], statuses.SUBMIT, role):
-            raise NeedsForbidden(
-                f"Заявка {base}/{point} за неделю {week_start} уже отправлена — "
-                f"повторная отправка недоступна"
-            )
+        # Право менять: автор, полная роль или сестра на открытой точке (ADR-0038).
+        self._require_edit_right(user_id, role, base, point, category, week_start)
         self._store.set_status(request["id"], statuses.SENT)
         updated = self._store.get_request(base, point, category, week_start)
         assert updated is not None  # заявка существует — только что обновлена
+        # Отправка тоже «забирает» точку (ADR-0038); общая форма снимает
+        # отметку один раз в конце — consume_open=False.
+        if consume_open:
+            self._store.close_open_point(base, point, week_start)
         warnings = [
             f"{line['item']}: {line['qty']}"
             for line in updated["lines"]
@@ -376,45 +429,37 @@ class NeedsService:
         ]
         return {"request": updated, "warnings": warnings}
 
-    def revert(
+    def open_point(
         self,
         user_id: int,
         role: str,
         base: str,
         point: str,
-        category: str,
-        week_start: str,
+        week_start: str | None = None,
     ) -> dict:
-        """Вернуть отправленную заявку в черновик (старшая сестра, ADR-0036).
+        """Открыть точку для дополнения другой сестрой (старшая, ADR-0038).
 
-        Нужно, когда после отправки выяснилось, что точку надо дополнить: пока
-        заявка «отправлена», её не правит никто; после отката её может
-        дополнить любая сестра, а повторная отправка снова закрывает.
-        Закрытая неделя — NeedsClosed: сначала откройте её заново.
+        Точка целиком — оба раздела: форма у сестры одна. Открытие снимает
+        запрет «точку ведёт другая сестра», но не меняет статусы заявок: сестра,
+        которая дополнит, нажмёт «Сохранить» или «Отправить», и этим заберёт
+        точку себе — отметка снимается, точка снова занята.
         """
-        self._validate_category(category)
-        request = self._store.get_request(base, point, category, week_start)
-        if request is None:
+        if not self._has_full_rights(role):
             raise NeedsForbidden(
-                f"Заявки {base}/{point} за неделю {week_start} нет — возвращать нечего"
+                "Открыть точку для дополнения может старшая сестра или заведующий"
             )
-        if self._store.is_closed(base, category, week_start):
-            raise NeedsClosed(
-                f"Неделя {week_start} для базы «{base}» закрыта — сначала откройте её заново"
-            )
-        if request["status"] != statuses.SENT:
-            raise NeedsForbidden(
-                f"Заявка {base}/{point} за неделю {week_start} ещё не отправлена — "
-                f"возвращать в черновик нечего"
-            )
-        if not statuses.REQUEST.can(request["status"], statuses.REVERT, role):
-            raise NeedsForbidden(
-                "Вернуть заявку в черновик может старшая сестра или заведующий"
-            )
-        self._store.set_status(request["id"], statuses.DRAFT)
-        reverted = self._store.get_request(base, point, category, week_start)
-        assert reverted is not None  # заявка существует — только что обновлена
-        return reverted
+        week_start = week_start or period.week_start()
+        self._store.open_point(base, point, week_start, user_id)
+        return {
+            "base": base,
+            "point": point,
+            "week": week_start,
+            "opened": True,
+        }
+
+    def open_points(self, week_start: str | None = None) -> list[dict]:
+        """Точки, открытые старшей для дополнения (для сетки и доски)."""
+        return self._store.open_points(week_start or period.week_start())
 
     # ── каталог расходки (правка — старшая сестра и заведующий, ADR-0019) ──
 
@@ -552,12 +597,7 @@ class NeedsService:
         category: str,
         week_start: str | None = None,
     ) -> dict:
-        """Переоткрыть неделю для базы и раздела (только head_nurse/head).
-
-        Вместе с неделей в черновик возвращаются её отправленные заявки: иначе
-        «Открыть заново» открывало бы неделю, но не заявки — их не правит никто,
-        пока не сделан откат (ADR-0036).
-        """
+        """Переоткрыть неделю для базы и раздела (только head_nurse/head)."""
         if not statuses.WEEK.can(statuses.CLOSED, statuses.REOPEN, role):
             raise NeedsForbidden(
                 f"Переоткрытие недели доступно только старшей сестре или заведующему"
@@ -565,8 +605,7 @@ class NeedsService:
         self._validate_category(category)
         week_start = week_start or period.week_start()
         self._store.reopen(base, category, week_start)
-        reverted = self._store.revert_sent(base, category, week_start)
-        return {"reopened": True, "reverted": reverted}
+        return {"reopened": True}
 
     def is_closed(self, base: str, category: str, week_start: str | None = None) -> bool:
         """Закрыта ли неделя для базы и раздела (пасс-тру в хранилище)."""

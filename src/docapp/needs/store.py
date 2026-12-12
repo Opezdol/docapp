@@ -45,6 +45,18 @@ CREATE TABLE IF NOT EXISTS needs_closures (
     closed_by INTEGER NOT NULL REFERENCES employees(id),
     PRIMARY KEY (base, week_start, category)
 );
+-- Точки, открытые старшей сестрой для дополнения другой сестрой (ADR-0038).
+-- Ключ — точка целиком (оба раздела): форма заявки у сестры одна, и делить
+-- открытие по разделам незачем. Запись живёт до первого сохранения или
+-- отправки: «кто начал править, тот и забрал точку».
+CREATE TABLE IF NOT EXISTS needs_open_points (
+    base       TEXT NOT NULL,
+    point      TEXT NOT NULL,
+    week_start TEXT NOT NULL,
+    opened_at  TEXT NOT NULL,
+    opened_by  INTEGER NOT NULL REFERENCES employees(id),
+    PRIMARY KEY (base, point, week_start)
+);
 -- Каталог расходки (ADR-0019): был файлом catalog.yaml, стал таблицами.
 -- Порядок строк значим (в нём каталог показывается) — хранится в `position`.
 -- Колонка группы называется grp, как снимок группы в строках заявок:
@@ -102,7 +114,8 @@ def now_iso() -> str:
 # создаются сразу с префиксом модуля и колонкой `category`, поэтому миграций нет:
 # данные прежних баз переносит `docapp import-legacy` (docs/ТЗ-каркас.md §9).
 # v2: каталог расходки переехал из файла в таблицы needs_catalog_* (ADR-0019).
-SCHEMA_VERSION = 2
+# v3: таблица needs_open_points — старшая открывает точку для дополнения (ADR-0038).
+SCHEMA_VERSION = 3
 
 _CATALOG_TABLES = [
     "CREATE TABLE IF NOT EXISTS needs_catalog_bases ("
@@ -129,6 +142,16 @@ _CATALOG_TABLES = [
 #: v2 — каталог расходки переезжает в таблицы (ADR-0019).
 _MIGRATIONS: list[tuple[int, str, list[str]]] = [
     (2, "каталог расходки в БД", _CATALOG_TABLES),
+    (
+        3,
+        "точки, открытые старшей для дополнения",
+        [
+            "CREATE TABLE IF NOT EXISTS needs_open_points ("
+            "base TEXT NOT NULL, point TEXT NOT NULL, week_start TEXT NOT NULL, "
+            "opened_at TEXT NOT NULL, opened_by INTEGER NOT NULL REFERENCES employees(id), "
+            "PRIMARY KEY (base, point, week_start))"
+        ],
+    ),
 ]
 
 
@@ -262,21 +285,47 @@ class SqliteNeedsStore(SqliteStore):
         )
         self._conn.commit()
 
-    def revert_sent(self, base: str, category: str, week_start: str) -> int:
-        """Вернуть все отправленные заявки базы и раздела в черновик.
+    # ── точки, открытые старшей для дополнения (ADR-0038) ────────────
 
-        Нужно при переоткрытии недели: кнопка «Открыть заново» обещает, что
-        правки и отправка снова доступны, а отправленную заявку не правит никто
-        (ADR-0036) — без этого неделя открывалась бы, а заявки оставались
-        закрытыми. Возвращает число откаченных заявок.
-        """
-        cur = self._conn.execute(
-            "UPDATE needs_requests SET status = ?, updated_at = ? "
-            "WHERE base = ? AND category = ? AND week_start = ? AND status = ?",
-            (statuses.DRAFT, now_iso(), base, category, week_start, statuses.SENT),
+    def open_point(
+        self, base: str, point: str, week_start: str, opened_by: int
+    ) -> None:
+        """Отметить точку открытой для дополнения другой сестрой."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO needs_open_points "
+            "(base, point, week_start, opened_at, opened_by) VALUES (?, ?, ?, ?, ?)",
+            (base, point, week_start, now_iso(), opened_by),
         )
         self._conn.commit()
-        return cur.rowcount
+
+    def close_open_point(self, base: str, point: str, week_start: str) -> None:
+        """Снять отметку: точку уже дополнили (или отправили)."""
+        self._conn.execute(
+            "DELETE FROM needs_open_points "
+            "WHERE base = ? AND point = ? AND week_start = ?",
+            (base, point, week_start),
+        )
+        self._conn.commit()
+
+    def open_point_info(self, base: str, point: str, week_start: str) -> dict | None:
+        """Кто и когда открыл точку для дополнения; None — не открыта."""
+        row = self._conn.execute(
+            "SELECT * FROM needs_open_points "
+            "WHERE base = ? AND point = ? AND week_start = ?",
+            (base, point, week_start),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def open_points(self, week_start: str) -> list[dict]:
+        """Все открытые точки недели — для сетки точек и доски."""
+        return [
+            dict(row)
+            for row in self._conn.execute(
+                "SELECT * FROM needs_open_points WHERE week_start = ? "
+                "ORDER BY base, point",
+                (week_start,),
+            ).fetchall()
+        ]
 
     def list_requests(self, base: str, category: str, week_start: str) -> list[dict]:
         """Все заявки базы и раздела за неделю (с lines)."""

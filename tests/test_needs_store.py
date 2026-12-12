@@ -297,7 +297,7 @@ class TestValidationAndCascade:
 class TestSchema:
     def test_schema_version(self):
         """В единой БД схема создаётся сразу в целевом виде (ADR-0016)."""
-        assert SCHEMA_VERSION == 2
+        assert SCHEMA_VERSION == 3
 
     def test_requests_have_category_column(self, store):
         store.save_request(

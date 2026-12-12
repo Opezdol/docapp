@@ -85,6 +85,9 @@
   var closed = {};
   // Статусы точек для цветовой индикации сетки: 'base|point' -> статус.
   var pointStatusByKey = {};
+  // Метаданные точки: статусы разделов, авторы, право правки, признак
+  // «открыта для дополнения» (ADR-0038).
+  var pointMeta = {};
 
   // Единственная форма заявки: строки обеих разделов в одном списке и
   // загруженные заявки разделов в requests[category].
@@ -151,20 +154,53 @@
   // важно то, что осталось доделать.
   function loadPointStatus() {
     pointStatusByKey = {};
+    pointMeta = {};
     var jobs = CATEGORIES.map(function (cat) {
       return apiFetch('/needs/api/points?category=' + encodeURIComponent(cat.key) +
         '&week=' + encodeURIComponent(week)).then(function (data) {
         if (!data) return;
         (data.points || []).forEach(function (p) {
           var key = p.base + '|' + p.point;
+          var meta = pointMeta[key] || (pointMeta[key] = {
+            statuses: {}, authors: {}, canEdit: {}, opened: false, openedByName: '',
+          });
+          meta.statuses[cat.key] = p.status;
+          meta.authors[cat.key] = p.author_name || '';
+          meta.canEdit[cat.key] = p.can_edit !== false;
+          if (p.opened) {
+            meta.opened = true;
+            meta.openedByName = p.opened_by_name || '';
+          }
           pointStatusByKey[key] = mergeStatus(pointStatusByKey[key] || 'none', p.status);
         });
       }).catch(function () {
         // тихо: без индикации можно работать
       });
     });
-    pointStatusByKey = {};
     return Promise.all(jobs).then(function () { renderPointGrid(); });
+  }
+
+  // Точка занята: в ней есть черновик, который этому пользователю править
+  // нельзя (чужая сестра), и старшая точку не открывала (ADR-0038).
+  function pointBusy(key) {
+    var meta = pointMeta[key];
+    if (!meta || meta.opened) return false;
+    return CATEGORIES.some(function (cat) {
+      return meta.statuses[cat.key] === 'draft' && meta.canEdit[cat.key] === false;
+    });
+  }
+
+  // Кто ведёт точку — фамилия автора чужого черновика.
+  function pointAuthorName(key) {
+    var meta = pointMeta[key];
+    if (!meta) return '';
+    for (var i = 0; i < CATEGORIES.length; i++) {
+      var cat = CATEGORIES[i];
+      if (meta.statuses[cat.key] === 'draft' && meta.authors[cat.key]) {
+        return meta.authors[cat.key];
+      }
+    }
+    return '';
   }
 
   // Итоговый цвет точки: «черновик» сильнее «отправлено» (осталось доделать).
@@ -197,11 +233,23 @@
       points.forEach(function (point) {
         // Точки с одинаковым названием бывают в обеих базах — сравниваем пару.
         var active = (point === currentPoint && base === currentBase) ? ' needs-point-active' : '';
-        var status = pointStatusByKey[base + '|' + point] || 'none';
-        html += '<button type="button" class="needs-point-cell' + active + '" ' +
+        var key = base + '|' + point;
+        var status = pointStatusByKey[key] || 'none';
+        var busy = pointBusy(key);
+        var meta = pointMeta[key] || {};
+        var extra = busy ? ' needs-point-busy' : (meta.opened ? ' needs-point-open' : '');
+        var note = '';
+        if (busy) {
+          var who = pointAuthorName(key);
+          note = '<span class="needs-cell-note">занята' + (who ? ': ' + esc(who) : '') + '</span>';
+        } else if (meta.opened) {
+          note = '<span class="needs-cell-note">открыта для дополнения</span>';
+        }
+        html += '<button type="button" class="needs-point-cell' + active + extra + '" ' +
           'data-base="' + esc(base) + '" data-point="' + esc(point) + '">' +
           '<span class="needs-dot ' + esc(status) + '"></span>' +
           '<span class="needs-cell-point">' + esc(point) + '</span>' +
+          note +
           '</button>';
       });
       html += '</div></div>';
@@ -266,20 +314,28 @@
 
   /* ── состояние разделов внутри формы ────────────────────────────── */
 
-  // Что можно делать с разделом на этой точке и неделе (ADR-0036):
-  // закрытая неделя и отправленная заявка — просмотр.
+  // Что можно делать с разделом на этой точке и неделе (ADR-0038):
+  // Право менять раздел решает сервер (can_edit): автор, старшая/заведующий,
+  // сестра на открытой точке. Интерфейс его не пересчитывает (ADR-0038).
   function categoryState(catKey) {
     var req = (formSec && formSec.requests[catKey]) || null;
     var isClosed = !!(closed[currentBase] && closed[currentBase][catKey]);
     var status = req ? req.status : 'none';
-    var readOnly = isClosed || status === 'sent';
+    var canEdit = req ? req.can_edit !== false : true;
+    var readOnly = isClosed || !canEdit;
     return {
       request: req,
       status: status,
       closed: isClosed,
+      canEdit: canEdit,
       readOnly: readOnly,
       editable: !readOnly,
     };
+  }
+
+  // Точка целиком занята чужой сестрой (оба раздела, ADR-0038).
+  function pointIsBusy() {
+    return pointBusy(currentBase + '|' + currentPoint);
   }
 
   // Есть ли в форме хоть один раздел, который можно править.
@@ -384,19 +440,23 @@
     [formSec.search, formSec.saveBtn, formSec.submitBtn].forEach(function (el) {
       if (el) el.disabled = disabled;
     });
-    // Откат в черновик — только старшей сестре и заведующему (needs.manage),
-    // и только для отправленного раздела.
-    CATEGORIES.forEach(function (cat) {
-      var btn = formSec.root.querySelector('.needs-revert[data-category="' + cat.key + '"]');
-      if (btn) btn.hidden = !(IS_FULL && categoryState(cat.key).status === 'sent');
-    });
+    // «Открыть для дополнения» — старшей и заведующему, когда в точке уже есть
+    // заявка и точка ещё не открыта (ADR-0038).
+    var openBtn = formSec.root.querySelector('.needs-open');
+    if (openBtn) {
+      var meta = pointMeta[currentBase + '|' + currentPoint] || null;
+      var anyRequest = CATEGORIES.some(function (cat) {
+        return !!categoryState(cat.key).request;
+      });
+      openBtn.hidden = !(IS_FULL && currentPoint && anyRequest && !(meta && meta.opened));
+    }
   }
 
   function setStatus(text) {
     if (formSec && formSec.status) formSec.status.textContent = text;
   }
 
-  // Статус заявок точки, по разделу: что отправлено, что ещё черновик.
+  // Статус заявок точки по разделам: кто ведёт черновик, что отправлено.
   function renderStatus() {
     if (!formSec) return;
     var parts = CATEGORIES.map(function (cat) {
@@ -405,14 +465,23 @@
       if (!st.request) {
         text = st.closed ? 'закрыт, заявки нет' : 'заявки нет';
       } else if (st.status === 'sent') {
-        text = 'отправлено — правки закрыты';
+        text = st.canEdit ? 'отправлено (правка вернёт в черновик)' : 'отправлено';
       } else {
         var other = st.request.author_id && st.request.author_id !== MY_ID;
-        text = 'черновик' + (other ? ' — общий, можно дополнить' : '');
+        if (st.canEdit) {
+          text = 'черновик' + (other ? ' — открыт для дополнения' : '');
+        } else {
+          text = 'черновик — ведёт другая сестра, правка закрыта';
+        }
       }
       if (st.closed) text += ' · раздел закрыт';
       return CATEGORY_LABELS[cat.key] + ': ' + text;
     });
+    var meta = pointMeta[currentBase + '|' + currentPoint];
+    if (meta && meta.opened) {
+      parts.push('точка открыта для дополнения' +
+        (meta.openedByName ? ' (' + meta.openedByName + ')' : ''));
+    }
     setStatus(parts.join(' · '));
   }
 
@@ -497,29 +566,27 @@
     });
   }
 
-  // «Вернуть в черновик»: старшая открывает отправленный раздел для доработки
-  // любой сестрой (ADR-0036).
-  function revertSection(catKey) {
+  // «Открыть для дополнения»: старшая размыкает точку для другой сестры
+  // (ADR-0038). Отметка снимется сама, когда кто-то нажмёт «Сохранить» или
+  // «Отправить».
+  function openPointForEditing() {
     if (!IS_FULL || !currentPoint) return;
-    var label = CATEGORY_LABELS[catKey];
-    var ok = window.confirm('Вернуть раздел «' + label + '» точки «' + currentPoint +
-      '» в черновик? Дополнить его сможет любая сестра.');
+    var ok = window.confirm('Открыть точку «' + currentPoint + '» для дополнения ' +
+      'другой сестрой? Дополнить её сможет любая сестра, пока не нажмёт ' +
+      '«Сохранить» или «Отправить».');
     if (!ok) return;
-    var btn = formSec.root.querySelector('.needs-revert[data-category="' + catKey + '"]');
+    var btn = formSec.root.querySelector('.needs-open');
     if (btn) btn.hidden = true;
-    apiFetch('/needs/api/revert', {
+    apiFetch('/needs/api/open-point', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        base: currentBase, point: currentPoint, category: catKey, week: week,
-      }),
+      body: JSON.stringify({ base: currentBase, point: currentPoint, week: week }),
     }).then(function (data) {
       if (!data) return;
-      showBanner('Раздел «' + label + '» возвращён в черновик — дополнить его может ' +
-        'любая сестра.', 'ok');
+      showBanner('Точка открыта для дополнения — её может дополнить любая сестра.', 'ok');
       return loadForm();
     }).then(afterChange).catch(function (err) {
-      showApiError(catKey, err);
+      showApiError(null, err);
     });
   }
 
@@ -776,24 +843,18 @@
     });
   }
 
-  // Открыть неделю раздела заново: POST /needs/api/reopen. Сервер возвращает
-  // отправленные заявки базы и раздела в черновик (ADR-0036).
+  // Открыть неделю раздела заново: POST /needs/api/reopen.
   function reopenBase(base, category) {
     var label = CATEGORY_LABELS[category];
     if (!window.confirm('Открыть раздел «' + label + '» недели для базы «' + base +
-      '» заново? Отправленные заявки вернутся в черновик, правки и отправка снова ' +
-      'станут доступны.')) return;
+      '» заново? Правки и отправка снова станут доступны.')) return;
     apiFetch('/needs/api/reopen', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ base: base, category: category, week: week }),
     }).then(function (data) {
       if (!data) return;
-      var msg = 'Раздел «' + label + '» недели для базы «' + base + '» открыт заново.';
-      if (data.reverted) {
-        msg += ' Заявок возвращено в черновик: ' + data.reverted + '.';
-      }
-      showBanner(msg, 'ok');
+      showBanner('Раздел «' + label + '» недели для базы «' + base + '» открыт заново.', 'ok');
       if (closed[base]) delete closed[base][category];
       if (base === currentBase) return loadForm();
     }).then(function () {
@@ -870,11 +931,9 @@
     formSec.saveBtn.addEventListener('click', function () { saveDraft(); });
     formSec.submitBtn.addEventListener('click', function () { submitRequest(); });
 
-    // Откат раздела в черновик — своя кнопка на каждый раздел (ADR-0036).
-    CATEGORIES.forEach(function (cat) {
-      var btn = formSec.root.querySelector('.needs-revert[data-category="' + cat.key + '"]');
-      if (btn) btn.addEventListener('click', function () { revertSection(cat.key); });
-    });
+    // Открыть точку для дополнения — одна кнопка на точку (ADR-0038).
+    var openBtn = formSec.root.querySelector('.needs-open');
+    if (openBtn) openBtn.addEventListener('click', function () { openPointForEditing(); });
   }
 
   // Клик вне блока поиска — спрятать подсказки.

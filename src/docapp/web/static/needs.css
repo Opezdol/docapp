@@ -219,6 +219,7 @@ table.needs-table {
 }
 
 .needs-point-cell {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -259,6 +260,54 @@ table.needs-table {
 }
 .needs-points.needs-points-selected .needs-point-cell:not(.needs-point-active) {
   opacity: .55;
+}
+
+/* Точка занята чужой сестрой: жёлтая и «неактивная», но клик открывает состав */
+.needs-point-busy {
+  border-color: #f9a825;
+  background: #fff8e1;
+  color: #7a5b00;
+  cursor: default;
+}
+.needs-point-busy::after {
+  content: "занята";
+  position: absolute;
+  top: -9px;
+  right: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #f9a825;
+  color: #4a3600;
+  font-size: .62rem;
+  font-weight: 600;
+}
+.needs-point-busy .needs-cell-note { color: #8a6400; }
+
+/* Точка открыта старшей для дополнения — можно заходить и править */
+.needs-point-open {
+  border-color: #2e7d32;
+  background: #eaf6ea;
+}
+.needs-point-open::after {
+  content: "открыта";
+  position: absolute;
+  top: -9px;
+  right: 6px;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #2e7d32;
+  color: #fff;
+  font-size: .62rem;
+  font-weight: 600;
+}
+.needs-point-open .needs-cell-note { color: #256428; }
+
+.needs-cell-note {
+  display: block;
+  width: 100%;
+  font-size: .68rem;
+  font-weight: 500;
+  line-height: 1.2;
 }
 .needs-board-cell.needs-board-active {
   border: 3px solid #1565c0;
