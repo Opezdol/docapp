@@ -6,10 +6,20 @@
 <div class="card">
   <h1>Панель</h1>
   <nav class="admin-tabs">
-    <a href="/admin" class="{% if tab != 'sections' %}active{% endif %}">Сотрудники</a>
+    {% if can_staff %}
+    <a href="/admin" class="{% if tab == 'staff' %}active{% endif %}">Сотрудники</a>
     <a href="/admin?tab=sections" class="{% if tab == 'sections' %}active{% endif %}">Разделы</a>
+    {% endif %}
+    {% if can_catalog %}
+    <a href="/needs/catalog" class="{% if tab == 'catalog' %}active{% endif %}">Препараты</a>
+    {% endif %}
   </nav>
-  {% if tab == 'sections' %}
+  {% if tab == 'catalog' %}
+  <p class="hint">
+    Справочник расходки: группы препаратов, растворы и чеклист сейфа. Редактор
+    открывается отдельной страницей — там же журнал правок.
+  </p>
+  {% elif tab == 'sections' %}
   <p class="hint">
     Выключенный раздел не виден никому, включая вас, и включается здесь же.
     Данные, схема и файлы раздела не трогаются.
@@ -33,7 +43,13 @@
 </div>
 {% endif %}
 
-{% if tab == 'sections' %}
+{% if tab == 'catalog' %}
+<div class="card">
+  <h2>Препараты и растворы</h2>
+  <p>Группы, единицы измерения и чеклист сейфа правятся в редакторе каталога.</p>
+  <p><a class="btn primary" href="/needs/catalog">Открыть редактор препаратов</a></p>
+</div>
+{% elif tab == 'sections' %}
 <div class="card">
   <h2>Разделы</h2>
   <ul class="admin-sections">

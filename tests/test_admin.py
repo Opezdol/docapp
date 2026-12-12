@@ -113,10 +113,19 @@ class TestAccess:
         [("ivanov", "secret"), ("vera", "vera_pass"), ("anna", "anna_pass")],
     )
     def test_only_head_sees_the_panel(self, panel, login, password):
+        """Старшая видит в панели только «Препараты», врач — ничего (ADR-0040)."""
         client, _ = panel
         assert _login(client, login, password).status_code == 303
-        assert client.get("/admin").status_code == 403
-        assert client.post("/admin/employee", data={}).status_code == 403
+        if login == "vera":
+            page = client.get("/admin")
+            assert page.status_code == 200
+            assert "Препараты" in page.text and "/needs/catalog" in page.text
+            assert "Сотрудники" not in page.text
+            assert "Разделы" not in page.text
+            assert client.post("/admin/employee", data={}).status_code == 403
+        else:
+            assert client.get("/admin").status_code == 403
+            assert client.post("/admin/employee", data={}).status_code == 403
 
     def test_menu_link_only_for_head(self, panel):
         client, _ = panel

@@ -825,3 +825,70 @@ class TestMixedRequest:
         )
         assert r.status_code == 200
         assert r.content[:2] == b"PK"
+
+class TestCatalogEditor:
+    """Редактор препаратов (ADR-0040): страница, формы, «Сейф» вне заявок."""
+
+    def test_page_for_head_nurse_lists_all_groups(self, client):
+        _login(client, "elena", "elena_pass")
+        page = client.get("/needs/catalog")
+        assert page.status_code == 200
+        for name in ("Неспецифика", "Остродефицитные", "Медикаменты",
+                     "Антибиотики", "Растворы", "Сейф"):
+            assert name in page.text
+
+    def test_nurse_and_doctor_forbidden(self, client):
+        _login(client, "anna", "anna_pass")
+        assert client.get("/needs/catalog").status_code == 403
+        assert client.post(
+            "/needs/catalog/item", data={"group": "Сейф", "name": "Морфин"}
+        ).status_code == 403
+        client.post("/logout")
+        _login(client, "ivanov", "secret")
+        assert client.get("/needs/catalog").status_code == 403
+
+    def test_add_rename_and_delete_item(self, client):
+        _login(client, "elena", "elena_pass")
+        r = client.post(
+            "/needs/catalog/item",
+            data={"group": "Сейф", "name": "Морфин", "unit": "амп"},
+        )
+        assert r.status_code == 303 and r.headers["location"] == "/needs/catalog"
+        full = client.get("/needs/api/catalog", params={"include_safe": "1"}).json()
+        assert full["groups"]["Сейф"] == {"Морфин": "амп"}
+
+        # Переименование: новая позиция плюс удаление старой.
+        client.post(
+            "/needs/catalog/item",
+            data={"group": "Сейф", "old_name": "Морфин", "name": "Морфин 1%", "unit": "амп"},
+        )
+        full = client.get("/needs/api/catalog", params={"include_safe": "1"}).json()
+        assert full["groups"]["Сейф"] == {"Морфин 1%": "амп"}
+
+        r = client.post(
+            "/needs/catalog/item/delete", data={"group": "Сейф", "name": "Морфин 1%"}
+        )
+        assert r.status_code == 303
+        full = client.get("/needs/api/catalog", params={"include_safe": "1"}).json()
+        assert full["groups"]["Сейф"] == {}
+
+    def test_safe_group_hidden_from_request_api(self, client):
+        """В заявках сестры «Сейф» нет, в редакторе — есть."""
+        _login(client, "elena", "elena_pass")
+        client.post(
+            "/needs/catalog/item",
+            data={"group": "Сейф", "name": "Морфин", "unit": "амп"},
+        )
+        common = client.get("/needs/api/catalog").json()
+        assert "Сейф" not in common["groups"]
+        assert "Морфин" not in str(common["groups"])
+        full = client.get("/needs/api/catalog", params={"include_safe": "1"}).json()
+        assert "Морфин" in full["groups"]["Сейф"]
+
+    def test_changes_are_logged(self, client):
+        _login(client, "petrov", "pass123")
+        client.post(
+            "/needs/catalog/item", data={"group": "Сейф", "name": "Протромплекс", "unit": "фл"}
+        )
+        audit = client.get("/needs/api/catalog/audit").json()["audit"]
+        assert any("Протромплекс" in str(row) for row in audit)

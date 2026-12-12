@@ -36,7 +36,7 @@ def _page_user(request: Request) -> Employee | None:
     user = access.current_user(request)
     if user is None:
         return None
-    access.ensure(user, access.ADMIN_MANAGE)
+    access.ensure(user, access.ADMIN_PANEL)
     return user
 
 
@@ -47,7 +47,29 @@ def _common_context(request: Request, user: Employee) -> dict:
         "roles": [(role, ROLE_LABELS[role]) for role in ROLES],
         "role_labels": ROLE_LABELS,
         "flash": request.session.pop("flash", None),
+        # Вкладки рисуются по правам, а не по роли: старшая видит только
+        # «Препараты» (переход в редактор каталога, ADR-0040).
+        "can_staff": access.has(user.role, access.ADMIN_STAFF),
+        "can_catalog": access.has(user.role, access.NEEDS_CATALOG),
     }
+
+
+def _render_catalog_tab(request: Request, user: Employee):
+    """Вкладка «Препараты» для старшей сестры: сотрудники и разделы не её."""
+    context = _common_context(request, user)
+    context.update(
+        {
+            "tab": "catalog",
+            "staff": [],
+            "sections": [],
+            "show_dismissed": False,
+            "error": None,
+            "new_login": None,
+            "new_password": None,
+            "form": {},
+        }
+    )
+    return TEMPLATES.TemplateResponse(request, "admin.html", context)
 
 
 def _render_staff(
@@ -117,6 +139,10 @@ def page(request: Request):
     user = _page_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
+    if not access.has(user.role, access.ADMIN_STAFF):
+        # Панель старшей: сотрудники и разделы ему недоступны, в панели только
+        # вкладка «Препараты» — она ведёт в редактор каталога (ADR-0040).
+        return _render_catalog_tab(request, user)
     return _render_staff(request, user)
 
 
@@ -132,6 +158,7 @@ def create_employee(
 ):
     """Завести сотрудника; сгенерированный пароль показывается один раз."""
     user = _page_user(request)
+    access.ensure(user, access.ADMIN_STAFF)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     form = {
@@ -169,6 +196,7 @@ def create_employee(
 def employee_page(request: Request, employee_id: int):
     """Карточка сотрудника."""
     user = _page_user(request)
+    access.ensure(user, access.ADMIN_STAFF)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
@@ -192,6 +220,7 @@ def update_employee(
 ):
     """Сохранить карточку; выданная сейчас учётка даёт пароль один раз."""
     user = _page_user(request)
+    access.ensure(user, access.ADMIN_STAFF)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     form = {
@@ -234,6 +263,7 @@ def update_employee(
 def reset_password(request: Request, employee_id: int):
     """Выдать новый пароль: старый перестаёт работать сразу."""
     user = _page_user(request)
+    access.ensure(user, access.ADMIN_STAFF)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     service = _service(request)
@@ -263,6 +293,7 @@ def switch_section(
     откажет текстом, а не переключит их молча.
     """
     user = _page_user(request)
+    access.ensure(user, access.ADMIN_SECTIONS)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
@@ -286,6 +317,7 @@ def set_active(
 ):
     """Уволить (active=0) или вернуть (active=1) сотрудника."""
     user = _page_user(request)
+    access.ensure(user, access.ADMIN_SECTIONS)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     service = _service(request)

@@ -28,7 +28,12 @@ from docapp.core.registry import container_of
 from docapp.domain.employee import Employee
 from docapp.needs import statuses
 from docapp.needs.analytics import summarize
-from docapp.needs.catalog import CATEGORY_LABELS, CATEGORY_MEDICAMENTS, CATEGORY_SOLUTIONS
+from docapp.needs.catalog import (
+    CATEGORY_LABELS,
+    CATEGORY_MEDICAMENTS,
+    CATEGORY_SOLUTIONS,
+    SAFE_GROUP,
+)
 from docapp.needs.container import NeedsContainer
 from docapp.needs.report import aggregate_requests, build_xlsx, html_table
 from docapp.needs.service import NeedsClosed, NeedsForbidden, NeedsService
@@ -108,11 +113,19 @@ def needs_page(request: Request):
 
 @router.get("/api/catalog")
 def catalog(request: Request):
-    """Каталог потребностей: базы с точками и группы с препаратами (nurse+)."""
+    """Каталог расходки: базы, точки и группы с позициями (nurse+).
+
+    Группа «Сейф» в заявках сестёр не участвует (из неё строится чеклист в
+    отчёте, ADR-0040), поэтому по умолчанию её нет. Редактор панели просит
+    `?include_safe=1` и получает весь каталог.
+    """
     user = _api_user(request)
     _require_not_doctor(user)
     catalog_obj = _container(request).catalog
-    return {"bases": catalog_obj.bases(), "groups": catalog_obj.groups()}
+    groups = catalog_obj.groups()
+    if request.query_params.get("include_safe") != "1":
+        groups = {name: items for name, items in groups.items() if name != SAFE_GROUP}
+    return {"bases": catalog_obj.bases(), "groups": groups}
 
 
 @router.get("/api/catalog/audit")
@@ -492,6 +505,117 @@ async def open_point(request: Request):
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     return result
+
+
+# ── редактор каталога: страница (ADR-0040) ──────────────────────────
+
+#: Порядок групп в редакторе и в отчёте: как их называет отделение.
+CATALOG_GROUP_ORDER = (
+    "Неспецифика",
+    "Остродефицитные",
+    "Медикаменты",
+    "Антибиотики",
+    "Растворы",
+    SAFE_GROUP,
+)
+
+
+def _catalog_groups_for_page(catalog_obj) -> list[dict]:
+    """Группы каталога в порядке отделения, с позициями «название — единица»."""
+    groups = catalog_obj.groups()
+    # Шесть групп отделения показываются всегда, даже пустые: иначе первую
+    # позицию в «Сейф» или «Антибиотики» некуда вписать.
+    order = list(CATALOG_GROUP_ORDER) + [
+        name for name in groups if name not in CATALOG_GROUP_ORDER
+    ]
+    return [
+        {
+            "name": name,
+            "is_safe": name == SAFE_GROUP,
+            "positions": [
+                {"name": item, "unit": unit}
+                for item, unit in (groups.get(name) or {}).items()
+            ],
+        }
+        for name in order
+    ]
+
+
+@router.get("/catalog", response_class=HTMLResponse)
+def catalog_page(request: Request):
+    """Редактор препаратов и растворов (needs.catalog: старшая и заведующий)."""
+    user = access.current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    access.ensure(user, access.NEEDS_CATALOG)
+    service = _service(request)
+    audit = [
+        {
+            "at_label": row["at"][:16].replace("T", " "),
+            "who": row["who"],
+            "text": (
+                f'{row["action"]} · {row["entity"]} «{row["entity_key"]}»'
+                + (f" — {row['details']}" if row["details"] else "")
+            ),
+        }
+        for row in service.catalog_audit(user.role, limit=20)
+    ]
+    return TEMPLATES.TemplateResponse(
+        request,
+        "catalog.html",
+        {
+            "user": user,
+            "groups": _catalog_groups_for_page(_container(request).catalog),
+            "audit": audit,
+            "flash": request.session.pop("flash", None),
+        },
+    )
+
+
+@router.post("/catalog/item")
+async def catalog_item_form(request: Request):
+    """Добавить или изменить позицию (форма редактора): 303 назад в редактор.
+
+    Переименование — это новая позиция плюс удаление старой: в отправленных
+    заявках остаются снимки прежнего названия, поэтому история не ломается.
+    """
+    user = access.current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    access.ensure(user, access.NEEDS_CATALOG)
+    form = await request.form()
+    group = str(form.get("group") or "").strip()
+    name = str(form.get("name") or "").strip()
+    unit = str(form.get("unit") or "").strip()
+    old_name = str(form.get("old_name") or "").strip()
+    service = _service(request)
+    try:
+        service.catalog_upsert(user.id, user.role, group, name, unit)
+        if old_name and old_name != name:
+            service.catalog_delete_item(user.id, user.role, group, old_name)
+        request.session["flash"] = f"Сохранено: {name}" + (f", {unit}" if unit else "")
+    except (NeedsForbidden, ValueError) as exc:
+        request.session["flash"] = f"Не сохранено: {exc}"
+    return RedirectResponse("/needs/catalog", status_code=303)
+
+
+@router.post("/catalog/item/delete")
+async def catalog_item_delete_form(request: Request):
+    """Убрать позицию из каталога (форма редактора): 303 назад в редактор."""
+    user = access.current_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    access.ensure(user, access.NEEDS_CATALOG)
+    form = await request.form()
+    group = str(form.get("group") or "").strip()
+    name = str(form.get("name") or "").strip()
+    service = _service(request)
+    try:
+        service.catalog_delete_item(user.id, user.role, group, name)
+        request.session["flash"] = f"Удалено: {name}"
+    except (NeedsForbidden, ValueError) as exc:
+        request.session["flash"] = f"Не удалено: {exc}"
+    return RedirectResponse("/needs/catalog", status_code=303)
 
 
 # ── отчёт-форма для аптеки ──────────────────────────────────────────

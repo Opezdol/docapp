@@ -41,7 +41,12 @@ DISTRIBUTION_MANAGE = "distribution.manage"
 
 #: «Панель»: учётки сотрудников и выключение разделов (ADR-0030). Раздел
 #: заведующего: он заводит людей, выдаёт пароли и решает, какие разделы видны.
-ADMIN_MANAGE = "admin.manage"
+#: Панель (ADR-0030, ADR-0040): вход и вкладки с разными правами.
+#: «Препараты» — это редактор каталога (`needs.catalog`), он живёт отдельной
+#: страницей «Потребностей», поэтому права панели его не касаются.
+ADMIN_PANEL = "admin.panel"        # вход в панель
+ADMIN_STAFF = "admin.staff"        # сотрудники: создание, правка, пароли
+ADMIN_SECTIONS = "admin.sections"  # выключение разделов для всех
 
 #: «Чат»: чтение статей и ответы консультанта. Выдано заведующему и редактору —
 #: раздел закрыт для остальных до доработки (12.09.2026).
@@ -107,6 +112,9 @@ ALLOWED: dict[str, frozenset[str]] = {
             NEEDS_EDIT_OWN,
             NEEDS_MANAGE,
             NEEDS_CATALOG,
+            # Панель открыта старшей ради вкладки «Препараты» (редактор
+            # каталога); сотрудники и разделы остаются только заведующему.
+            ADMIN_PANEL,
         }
     ),
     HEAD: frozenset(
@@ -116,7 +124,9 @@ ALLOWED: dict[str, frozenset[str]] = {
             SCALES_USE,
             SIGNATURES_OWN,
             DISTRIBUTION_MANAGE,
-            ADMIN_MANAGE,
+            ADMIN_PANEL,
+            ADMIN_STAFF,
+            ADMIN_SECTIONS,
             WIKI_READ,
             WIKI_CURATE,
             WIKI_SETTINGS,

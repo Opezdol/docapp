@@ -15,7 +15,7 @@ from datetime import datetime
 from io import BytesIO
 
 from openpyxl import Workbook
-from openpyxl.styles import Font
+from openpyxl.styles import Border, Font, Side
 from openpyxl.utils import get_column_letter
 
 from docapp.core import period
@@ -24,6 +24,7 @@ from docapp.needs.catalog_store import SqliteCatalog
 from docapp.needs.catalog import (
     CATEGORY_MEDICAMENTS,
     CATEGORY_SOLUTIONS,
+    SAFE_GROUP,
     SOLUTIONS_GROUP,
 )
 
@@ -81,9 +82,14 @@ def aggregate_requests(
     points = catalog.points(base)
     point_set = set(points)
 
-    # Порядок вывода — как в каталоге (YAML-файле).
+    # Порядок вывода — как в каталоге (YAML-файле). Сейф в отчёте аптеке не
+    # участвует: из него строится чеклист справа от таблицы (владелец, 12.12.2026).
     solution_names = [item.name for item in catalog.solutions_items()]
-    group_order = [group for group in catalog.groups() if group != SOLUTIONS_GROUP]
+    group_order = [
+        group
+        for group in catalog.groups()
+        if group not in (SOLUTIONS_GROUP, SAFE_GROUP)
+    ]
     items_in_group = catalog.groups()
 
     solutions: dict[str, dict] = {}
@@ -154,12 +160,29 @@ def aggregate_requests(
     return {
         "solutions": solutions,
         "groups": groups,
+        # Чеклист сейфа печатается справа от таблицы в отчёте по медикаментам:
+        # берётся текущий состав группы «Сейф» (владелец, 12.12.2026).
+        "safe": list(items_in_group.get(SAFE_GROUP, {})),
         "points": points,
         "week_label": week_label(week_start),
         "base": base,
         "week_start": week_start,
         "generated_at": datetime.now().isoformat(),
     }
+
+
+#: Тонкая линия для «Все границы» в .xlsx (владелец, 12.12.2026).
+_THIN = Side(style="thin", color="000000")
+_BORDER = Border(left=_THIN, right=_THIN, top=_THIN, bottom=_THIN)
+
+
+def _border_range(ws, min_row: int, max_row: int, min_col: int, max_col: int) -> None:
+    """Обвести диапазон со всех сторон — «Все границы» в Excel."""
+    for row in ws.iter_rows(
+        min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col
+    ):
+        for cell in row:
+            cell.border = _BORDER
 
 
 def build_xlsx(agg: dict) -> bytes:
@@ -203,17 +226,29 @@ def build_xlsx(agg: dict) -> bytes:
             widths = [32, 8] + [max(12, len(point) + 2) for point in points] + [10]
             for idx, width in enumerate(widths, start=1):
                 ws.column_dimensions[get_column_letter(idx)].width = width
+            _border_range(ws, 5, ws.max_row, 1, ws.max_column)
         else:
+            # Таблица медикаментов: A — наименование, B — количество. Столбец
+            # единиц из отчёта убран, подытоги по группам тоже (владелец,
+            # 12.12.2026): они повторяли то, что видно по строкам.
             for group, items in agg["groups"].items():
                 ws.append([group or UNKNOWN_GROUP_LABEL])
                 ws[ws.max_row][0].font = bold
                 for item, entry in items.items():
-                    ws.append([item, entry["unit"], entry["qty"]])
-                total = sum(entry["qty"] for entry in items.values())
-                ws.append([f"Итого по группе: {total}"])
-            ws.column_dimensions["A"].width = 32
-            ws.column_dimensions["B"].width = 8
-            ws.column_dimensions["C"].width = 12
+                    ws.append([item, entry["qty"]])
+            table_rows = ws.max_row
+            ws.column_dimensions["A"].width = 20
+            ws.column_dimensions["B"].width = 6
+            ws.column_dimensions["C"].width = 3   # зазор между таблицей и чеклистом
+            ws.column_dimensions["D"].width = 28
+            ws.column_dimensions["E"].width = 6
+            _border_range(ws, 1, table_rows, 1, 2)
+            # Чеклист сейфа справа от таблицы, от D3: названия из группы «Сейф»,
+            # затем обязательные Н/О/М; в E — пустая клетка для отметки от руки.
+            checklist = list(agg.get("safe") or []) + ["Н", "О", "М"]
+            for offset, name in enumerate(checklist):
+                ws.cell(row=3 + offset, column=4, value=name)
+            _border_range(ws, 3, 2 + len(checklist), 4, 5)
         first = False
 
     buffer = BytesIO()

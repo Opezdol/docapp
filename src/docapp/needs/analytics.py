@@ -23,6 +23,7 @@ from docapp.needs.catalog_store import SqliteCatalog
 from docapp.needs.catalog import (
     CATEGORY_MEDICAMENTS,
     CATEGORY_SOLUTIONS,
+    SAFE_GROUP,
     SOLUTIONS_GROUP,
 )
 from docapp.needs.report import aggregate_requests
@@ -86,7 +87,7 @@ def _merge_groups(aggs: list[dict], catalog: SqliteCatalog) -> dict:
                 out["qty"] += entry["qty"]
                 if not out["unit"] and entry.get("unit"):
                     out["unit"] = entry["unit"]
-    group_order = [g for g in catalog.groups() if g != SOLUTIONS_GROUP]
+    group_order = [g for g in catalog.groups() if g not in (SOLUTIONS_GROUP, SAFE_GROUP)]
     items_in_group = catalog.groups()
     ordered_groups: dict[str, dict[str, dict]] = {}
     for group in [g for g in group_order if g in merged] + [

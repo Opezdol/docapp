@@ -13,7 +13,11 @@ import pytest
 from openpyxl import load_workbook
 
 from docapp.domain.employee import NURSE
-from docapp.needs.catalog import CATEGORY_MEDICAMENTS, CATEGORY_SOLUTIONS
+from docapp.needs.catalog import (
+    CATEGORY_MEDICAMENTS,
+    CATEGORY_SOLUTIONS,
+    SAFE_GROUP,
+)
 from docapp.needs.report import aggregate_requests, build_xlsx, html_table, week_label
 from docapp.needs.service import NeedsService
 from docapp.needs.store import SqliteNeedsStore
@@ -196,8 +200,34 @@ class TestBuildXlsx:
         need = wb["Медикаменты"]
         nrows = [[cell.value for cell in row] for row in need.iter_rows()]
         assert any(row and row[0] == "Неспецифика" for row in nrows)  # секция группы
-        assert any(row and row[0] == "Атропин" and row[2] == 13 for row in nrows)
-        assert any(row and row[0] == "Итого по группе: 13" for row in nrows)  # подытог
+        # Без столбца единиц и без подытогов (владелец, 12.12.2026).
+        assert any(row and row[0] == "Атропин" and row[1] == 13 for row in nrows)
+        assert not any(row and str(row[0]).startswith("Итого по группе") for row in nrows)
+        # Чеклист справа от таблицы: обязательные Н/О/М от D3.
+        assert need["D3"].value == "Н"
+        assert need["D4"].value == "О"
+        assert need["D5"].value == "М"
+
+    def test_safe_checklist_sits_right_of_the_table(self, env):
+        """Чеклист сейфа: позиции группы «Сейф» и Н/О/М справа, не раздел отчёта."""
+        service, store, catalog = env
+        catalog.upsert_item(SAFE_GROUP, "Морфин", "амп")
+        catalog.upsert_item(SAFE_GROUP, "Пропофол", "фл")
+        send(service, BASE, "травма", MED, [("Атропин", 10)])
+        agg = aggregate(store, catalog)
+
+        wb = load_workbook(BytesIO(build_xlsx(agg)))
+        need = wb["Медикаменты"]
+        rows = [[cell.value for cell in row] for row in need.iter_rows()]
+        assert not any(row and row[0] == SAFE_GROUP for row in rows)  # не секция
+        assert need["D3"].value == "Морфин"
+        assert need["D4"].value == "Пропофол"
+        assert need["D5"].value == "Н"
+        assert need["D6"].value == "О"
+        assert need["D7"].value == "М"
+        # Клетка для отметки от руки — пустая, с границей.
+        assert need["E3"].value is None
+        assert need["E3"].border.left.style == "thin"
 
     def test_solutions_only_sheet(self, env):
         """f') Отчёт одного раздела растворов — только лист «Растворы»."""

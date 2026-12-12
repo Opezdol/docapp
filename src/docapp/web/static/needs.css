@@ -481,3 +481,27 @@ table.needs-table {
 @media (min-width: 820px) {
   .needs-board-grid { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 }
+
+/* ── редактор каталога (ADR-0040) ─────────────────────────────────── */
+.catalog-group h2 { display: flex; align-items: center; gap: 10px; }
+.catalog-inline { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.catalog-inline input[type="text"] {
+  padding: 6px 8px; min-height: 34px; border: 1px solid #d7dde5;
+  border-radius: 6px; font: inherit;
+}
+.catalog-inline input[name="name"] { min-width: 220px; }
+.catalog-inline input[name="unit"] { max-width: 90px; }
+.catalog-add {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px;
+  margin-top: 12px; padding-top: 12px; border-top: 1px dashed #dde3ea;
+}
+.catalog-add .field {
+  display: flex; flex-direction: column; gap: 4px;
+  font-size: 0.9rem; color: #444; margin: 0;
+}
+.catalog-add .field input {
+  padding: 8px; min-height: 38px; border: 1px solid #d7dde5;
+  border-radius: 6px; font: inherit;
+}
+.catalog-add .field:first-of-type input { min-width: 260px; }
+.catalog-add .field:nth-of-type(2) input { max-width: 110px; }
