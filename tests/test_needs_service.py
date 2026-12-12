@@ -98,8 +98,12 @@ class TestSave:
             8, NURSE, "Ленская", "травма", MED, WEEK,
             [make_line("Атропин", 20), make_line("Дексаметазон", 1)],
         )
-        assert req["author_id"] == 7  # F9: автор первого сохранения
+        # Точка перешла к той, кто её дополнила (ADR-0039)
+        assert req["author_id"] == 8
         assert {line["item"] for line in req["lines"]} == {"Атропин", "Дексаметазон"}
+        # прежняя сестра больше не автор: точку она не правит без нового открытия
+        with pytest.raises(NeedsForbidden):
+            service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 1)])
         # сохранение сняло отметку: точка снова занята, третья сестра не войдёт
         with pytest.raises(NeedsForbidden):
             service.save(9, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 5)])
@@ -128,6 +132,41 @@ class TestSave:
         assert service.can_edit(8, NURSE, "Ленская", "травма", MED, WEEK) is False
         with pytest.raises(NeedsForbidden):
             service.save(8, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 20)])
+
+    def test_submit_closes_point_in_both_sections(self, service):
+        """Отправка закрывает точку целиком: пустой раздел тоже отправляется (ADR-0039)."""
+        # сестра выбрала только медикаменты — растворы ей не нужны
+        service.save_mixed(
+            7, NURSE, "Ленская", "травма", WEEK, [{"item": "Атропин", "qty": 4}]
+        )
+        result = service.submit_mixed(
+            7, NURSE, "Ленская", "травма", WEEK, [{"item": "Атропин", "qty": 4}]
+        )
+        assert result["requests"]["medicaments"]["status"] == "sent"
+        assert result["requests"]["solutions"]["status"] == "sent"
+        assert result["requests"]["solutions"]["lines"] == []
+        # обе заявки в базе, «не отправлено» больше нигде нет
+        statuses = {
+            req["category"]: req["status"]
+            for req in service.board(WEEK)
+            if req["base"] == "Ленская" and req["point"] == "травма"
+        }
+        assert statuses == {"solutions": "sent", "medicaments": "sent"}
+        # точка закрыта для чужой сестры целиком
+        with pytest.raises(NeedsForbidden):
+            service.save_mixed(
+                8, NURSE, "Ленская", "травма", WEEK, [{"item": "Атропин", "qty": 9}]
+            )
+
+    def test_head_edit_does_not_take_the_point(self, service):
+        """Старшая правит чужую заявку, но автором не становится (ADR-0039)."""
+        service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 10)])
+        req = service.save(
+            100, HEAD_NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 12)]
+        )
+        assert req["author_id"] == 7
+        # и сестра по-прежнему правит свою заявку
+        assert service.can_edit(7, NURSE, "Ленская", "травма", MED, WEEK) is True
 
     def test_head_nurse_edit_keeps_original_author(self, service):
         """e) Правка чужой заявки head_nurse: успешно, автор исходный (F9)."""

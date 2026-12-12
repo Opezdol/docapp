@@ -195,20 +195,22 @@ class NeedsService:
         week_start: str,
         lines: list[dict],
     ) -> dict:
-        """Сохранить и отправить оба раздела, представленные в общей форме.
+        """Сохранить и отправить заявку точки целиком (ADR-0039).
+
+        Отправка закрывает точку по ОБОИМ разделам: раздел, в котором ничего
+        не выбрано, отправляется пустым. Иначе он висит «не отправлено», точка
+        остаётся доступной для дополнения, и сестра видит путаницу «выбрать
+        можно всё, а правится только один раздел». Разделение на растворы и
+        медикаменты нужно отчёту, а не сестре.
 
         Возвращает {requests: {раздел: заявка|None}, warnings: [...]} — строки
         с нулевым количеством помечаются разделом, чтобы сестра видела, где
         искать позицию.
         """
         grouped = self._split_by_category(lines)
-        categories = [
-            category
-            for category in (CATEGORY_SOLUTIONS, CATEGORY_MEDICAMENTS)
-            if grouped.get(category)
-        ]
-        if not categories:
+        if not grouped:
             raise ValueError("В заявке нет ни одной позиции")
+        categories = (CATEGORY_SOLUTIONS, CATEGORY_MEDICAMENTS)
         for category in categories:
             self._ensure_editable(user_id, role, base, point, category, week_start)
         requests: dict[str, dict | None] = {
@@ -223,7 +225,7 @@ class NeedsService:
         for category in categories:
             self.save(
                 user_id, role, base, point, category, week_start,
-                grouped[category], consume_open=False,
+                grouped.get(category) or [], consume_open=False,
             )
             result = self.submit(
                 user_id, role, base, point, category, week_start, consume_open=False
@@ -365,7 +367,13 @@ class NeedsService:
             )
         self._require_edit_right(user_id, role, base, point, category, week_start)
         if existing is not None:
-            author_id = existing["author_id"]  # F9: исходного автора не трогаем
+            # Точка принадлежит тому, кто её последним сохранил (ADR-0039): после
+            # открытия старшей заявку дополняет другая сестра — и точка переходит
+            # к ней. Полные роли правят чужое, но автором не становятся: иначе
+            # старшая, поправив заявку, отняла бы её у сестры.
+            author_id = (
+                existing["author_id"] if self._has_full_rights(role) else user_id
+            )
         else:
             # Новая заявка: автор — сам пользователь (медсестра или полная роль).
             if role != NURSE and not self._has_full_rights(role):

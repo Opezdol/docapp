@@ -371,11 +371,20 @@ class TestRequests:
         )
         assert r.status_code == 200
         assert len(r.json()["request"]["lines"]) == 2
-        # сохранение «забрало» точку: отметка снята, третья сестра уже не войдёт
+        # сохранение «забрало» точку: отметка снята, а авторство перешло к Марии
         r = client.get("/needs/api/points", params={"category": MED, "week": WEEK})
         cell = [p for p in r.json()["points"]
                 if p["base"] == "Ленская" and p["point"] == "травма"][0]
         assert cell["opened"] is False
+        assert cell["can_edit"] is True          # точка теперь её (ADR-0039)
+        assert cell["author_name"] == "Козлова Мария"
+        client.post("/logout")
+
+        # прежняя сестра точку уже не правит — нужен новый открыв от старшей
+        _login(client, "anna", "anna_pass")
+        r = client.get("/needs/api/points", params={"category": MED, "week": WEEK})
+        cell = [p for p in r.json()["points"]
+                if p["base"] == "Ленская" and p["point"] == "травма"][0]
         assert cell["can_edit"] is False
 
     def test_closed_week_blocks_save(self, client):
@@ -751,3 +760,68 @@ class TestMixedRequest:
             },
         )
         assert r.status_code == 403
+
+
+    def test_mixed_submit_closes_point_whole(self, client):
+        """Только медикаменты в форме — точка всё равно закрыта целиком (ADR-0039)."""
+        _login(client, "anna", "anna_pass")
+        r = client.post(
+            "/needs/api/request/mixed/submit",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [{"item": "Атропин", "qty": 4}],
+            },
+        )
+        assert r.status_code == 200
+        data = r.json()["requests"]
+        assert data["medicaments"]["status"] == "sent"
+        assert data["solutions"]["status"] == "sent"
+        assert data["solutions"]["lines"] == []
+        client.post("/logout")
+
+        # на доске точка отправлена в обоих разделах, «не отправлено» нет
+        _login(client, "elena", "elena_pass")
+        board = client.get("/needs/api/board", params={"week": WEEK}).json()["board"]
+        statuses = {c["category"]: c["status"] for c in board
+                    if c["base"] == "Ленская" and c["point"] == "травма"}
+        assert statuses == {"solutions": "sent", "medicaments": "sent"}
+        client.post("/logout")
+
+        # другая сестра точку не дополняет — она закрыта целиком
+        other = Employee(
+            last_name="Козлова", first_name="Мария", role=NURSE,
+            login="masha", password_hash=hash_password("masha_pass"),
+        )
+        client.app.state.employees.add(other)
+        _login(client, "masha", "masha_pass")
+        r = client.post(
+            "/needs/api/request/mixed",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [{"item": "Физ 200/250", "qty": 2}],
+            },
+        )
+        assert r.status_code == 403
+
+    def test_empty_section_report_is_empty_not_broken(self, client):
+        """Отчёт по разделу без позиций отдаётся пустым и не падает (ADR-0039)."""
+        _login(client, "anna", "anna_pass")
+        client.post(
+            "/needs/api/request/mixed/submit",
+            json={
+                "base": "Ленская", "point": "травма", "week": WEEK,
+                "lines": [{"item": "Атропин", "qty": 4}],
+            },
+        )
+        client.post("/logout")
+        _login(client, "elena", "elena_pass")
+        r = client.get(
+            "/needs/report", params={"base": "Ленская", "category": SOL, "week": WEEK}
+        )
+        assert r.status_code == 200
+        assert "Атропин" not in r.text
+        r = client.get(
+            "/needs/report.xlsx", params={"base": "Ленская", "category": SOL, "week": WEEK}
+        )
+        assert r.status_code == 200
+        assert r.content[:2] == b"PK"
