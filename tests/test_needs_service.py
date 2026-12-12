@@ -84,11 +84,49 @@ class TestSave:
         assert {line["item"] for line in req["lines"]} == {"Атропин", "Дексаметазон"}
         assert req["lines"][0]["qty"] == 15
 
-    def test_nurse_cannot_edit_others(self, service):
-        """d) Правка чужой заявки медсестрой -> NeedsForbidden."""
+    def test_nurse_edits_shared_draft(self, service):
+        """d) Черновик общий: другая сестра дополняет чужой черновик (ADR-0036)."""
+        service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 10)])
+        req = service.save(
+            8, NURSE, "Ленская", "травма", MED, WEEK,
+            [make_line("Атропин", 20), make_line("Дексаметазон", 1)],
+        )
+        assert req["author_id"] == 7  # F9: автор первого сохранения
+        assert {line["item"] for line in req["lines"]} == {"Атропин", "Дексаметазон"}
+
+    def test_sent_request_is_not_edited_even_by_author(self, service):
+        """d') Отправленную не правит никто: сначала старшая возвращает в черновик."""
+        service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 10)])
+        service.submit(7, NURSE, "Ленская", "травма", MED, WEEK)
+        with pytest.raises(NeedsForbidden):
+            service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 15)])
+        with pytest.raises(NeedsForbidden):
+            service.save(100, HEAD_NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 15)])
+
+    def test_revert_then_any_nurse_edits_and_submits(self, service):
+        """d'') Откат старшей: заявка снова черновик, дополнить может любая сестра."""
+        service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 10)])
+        service.submit(7, NURSE, "Ленская", "травма", MED, WEEK)
+        reverted = service.revert(100, HEAD_NURSE, "Ленская", "травма", MED, WEEK)
+        assert reverted["status"] == "draft"
+        assert reverted["author_id"] == 7
+        req = service.save(
+            8, NURSE, "Ленская", "травма", MED, WEEK,
+            [make_line("Атропин", 12), make_line("Дексаметазон", 3)],
+        )
+        assert {line["item"] for line in req["lines"]} == {"Атропин", "Дексаметазон"}
+        result = service.submit(8, NURSE, "Ленская", "травма", MED, WEEK)
+        assert result["request"]["status"] == "sent"
+
+    def test_revert_needs_full_role_and_sent_status(self, service):
+        """d''') Откат: только старшая/заведующий и только отправленную."""
         service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 10)])
         with pytest.raises(NeedsForbidden):
-            service.save(8, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 20)])
+            service.revert(100, HEAD_NURSE, "Ленская", "травма", MED, WEEK)  # черновик
+        service.submit(7, NURSE, "Ленская", "травма", MED, WEEK)
+        with pytest.raises(NeedsForbidden):
+            service.revert(8, NURSE, "Ленская", "травма", MED, WEEK)  # не её право
+        assert service.revert(200, HEAD, "Ленская", "травма", MED, WEEK)["status"] == "draft"
 
     def test_head_nurse_edit_keeps_original_author(self, service):
         """e) Правка чужой заявки head_nurse: успешно, автор исходный (F9)."""
@@ -157,11 +195,11 @@ class TestSubmit:
         assert result["request"]["status"] == "sent"
         assert result["warnings"] == []
 
-    def test_submit_others_forbidden(self, service):
-        """h') Отправка чужой заявки медсестрой -> NeedsForbidden."""
+    def test_nurse_submits_shared_draft(self, service):
+        """h') Отправка чужого черновика медсестрой — можно: черновик общий (ADR-0036)."""
         service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 10)])
-        with pytest.raises(NeedsForbidden):
-            service.submit(8, NURSE, "Ленская", "травма", MED, WEEK)
+        result = service.submit(8, NURSE, "Ленская", "травма", MED, WEEK)
+        assert result["request"]["status"] == "sent"
 
     def test_submit_others_by_head_nurse(self, service):
         """h'') Старшая отправляет чужую заявку."""
@@ -254,7 +292,9 @@ class TestCloseReopen:
             service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 9)])
 
         reopened = service.reopen(100, HEAD_NURSE, "Ленская", MED, WEEK)
-        assert reopened == {"reopened": True}
+        assert reopened["reopened"] is True
+        # отправленная заявка вернулась в черновик: иначе правка осталась бы закрытой
+        assert reopened["reverted"] == 1
         assert service.is_closed("Ленская", MED, WEEK) is False
         # после переоткрытия правка снова возможна
         req = service.save(7, NURSE, "Ленская", "травма", MED, WEEK, [make_line("Атропин", 9)])
@@ -313,8 +353,11 @@ class TestGetForUser:
         assert sent is not None
         assert sent["status"] == "sent"
 
-        # чужой черновик — скрыт
-        assert service.get_for_user(8, NURSE, "Ленская", "урология", MED, WEEK) is None
+        # чужой черновик виден: черновик общий для сестёр (ADR-0036)
+        foreign = service.get_for_user(8, NURSE, "Ленская", "урология", MED, WEEK)
+        assert foreign is not None
+        assert foreign["author_id"] == 9
+        assert foreign["status"] == "draft"
 
         # head_nurse видит всё, включая чужой черновик
         hn = service.get_for_user(100, HEAD_NURSE, "Ленская", "урология", MED, WEEK)

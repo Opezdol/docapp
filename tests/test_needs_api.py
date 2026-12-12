@@ -208,7 +208,7 @@ class TestPointsStatus:
             "/needs/api/points", params={"category": MED, "week": WEEK}).json()["points"]}
         assert pts["травма"] == "sent"       # свой отправленный
         assert pts["урология"] == "sent"     # чужой отправленный виден
-        assert pts["экстренная"] == "none"   # чужой черновик скрыт
+        assert pts["экстренная"] == "draft"  # чужой черновик виден: черновик общий (ADR-0036)
 
     def test_points_forbidden_for_doctor(self, client):
         _login(client, "ivanov", "secret")
@@ -292,7 +292,8 @@ class TestRequests:
         )
         assert r.status_code == 403
 
-    def test_foreign_draft_hidden_until_sent(self, client):
+    def test_shared_draft_editable_sent_locked_and_revert(self, client):
+        """Черновик общий для сестёр, отправленная закрыта, откат — у старшей (ADR-0036)."""
         _login(client, "anna", "anna_pass")
         r = client.post(
             "/needs/api/request",
@@ -311,12 +312,15 @@ class TestRequests:
         )
         client.app.state.employees.add(other)
         _login(client, "masha", "masha_pass")
-        # чужой черновик не виден (404) и не правится (403)
+        # чужой черновик виден и дополняется — черновик общий
         r = client.get(
             "/needs/api/request",
             params={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
         )
-        assert r.status_code == 404
+        assert r.status_code == 200
+        assert r.json()["status"] == "draft"
+        anna = client.app.state.employees.get_by_login("anna")
+        assert r.json()["author_id"] == anna.id  # автор первого сохранения
         r = client.post(
             "/needs/api/request",
             json={
@@ -324,26 +328,49 @@ class TestRequests:
                 "lines": [{"item": "Атропин", "qty": 9}],
             },
         )
-        assert r.status_code == 403
-        client.post("/logout")
-
-        # автор отправляет заявку — теперь чужая, но отправленная видна
-        _login(client, "anna", "anna_pass")
-        r = client.post(
+        assert r.status_code == 200
+        assert r.json()["request"]["lines"][0]["qty"] == 9
+        # откат отправленной — не её право
+        client.post(
             "/needs/api/request/submit",
             json={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
         )
-        assert r.status_code == 200
-        assert r.json()["request"]["status"] == "sent"
+        r = client.post(
+            "/needs/api/revert",
+            json={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
+        )
+        assert r.status_code == 403
+        # отправленную не правит никто
+        r = client.post(
+            "/needs/api/request",
+            json={
+                "base": "Ленская", "point": "травма", "category": MED, "week": WEEK,
+                "lines": [{"item": "Атропин", "qty": 3}],
+            },
+        )
+        assert r.status_code == 403
         client.post("/logout")
 
-        _login(client, "masha", "masha_pass")
-        r = client.get(
-            "/needs/api/request",
-            params={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
+        # старшая возвращает в черновик — и снова можно дополнять
+        _login(client, "elena", "elena_pass")
+        r = client.post(
+            "/needs/api/revert",
+            json={"base": "Ленская", "point": "травма", "category": MED, "week": WEEK},
         )
         assert r.status_code == 200
-        assert r.json()["status"] == "sent"
+        assert r.json()["request"]["status"] == "draft"
+        client.post("/logout")
+
+        _login(client, "anna", "anna_pass")
+        r = client.post(
+            "/needs/api/request",
+            json={
+                "base": "Ленская", "point": "травма", "category": MED, "week": WEEK,
+                "lines": [{"item": "Атропин", "qty": 4}, {"item": "Дексаметазон", "qty": 1}],
+            },
+        )
+        assert r.status_code == 200
+        assert len(r.json()["request"]["lines"]) == 2
 
     def test_closed_week_blocks_save(self, client):
         _login(client, "elena", "elena_pass")
@@ -440,7 +467,9 @@ class TestCloseReopen:
         client.post("/needs/api/close", json={"base": "Ленская", "category": MED, "week": WEEK})
         r = client.post("/needs/api/reopen", json={"base": "Ленская", "category": MED, "week": WEEK})
         assert r.status_code == 200
-        assert r.json() == {"reopened": True}
+        assert r.json()["reopened"] is True
+        # заявок в этом тесте нет — откатывать нечего
+        assert r.json()["reverted"] == 0
 
     def test_nurse_cannot_close(self, client):
         _login(client, "anna", "anna_pass")

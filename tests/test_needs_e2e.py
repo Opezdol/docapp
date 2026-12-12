@@ -336,7 +336,7 @@ class TestReopen:
         # переоткрытие старшей
         r = client.post("/needs/api/reopen", json={"base": "Ленская", "category": MED, "week": WEEK})
         assert r.status_code == 200
-        assert r.json() == {"reopened": True}
+        assert r.json()["reopened"] is True
         _logout(client)
 
         # правка снова возможна (200), статус сбрасывается на черновик
@@ -460,7 +460,18 @@ class TestSectionsIndependent:
         assert "Атропин" not in r.text
         _logout(client)
 
-        # медсестра: правка закрытых медикаментов — 409, растворов — 200
+        # медсестра: правка закрытых медикаментов — 409; растворы не закрыты, но
+        # заявка отправлена, поэтому старшая сначала возвращает её в черновик
+        # (ADR-0036) — и это ещё одно доказательство независимости разделов.
+        _login(client, "elena", "elena_pass")
+        r = client.post(
+            "/needs/api/revert",
+            json={"base": "Ленская", "point": "травма", "category": SOL, "week": WEEK},
+        )
+        assert r.status_code == 200
+        assert r.json()["request"]["status"] == "draft"
+        _logout(client)
+
         _login(client, "anna", "anna_pass")
         r = client.post(
             "/needs/api/request",

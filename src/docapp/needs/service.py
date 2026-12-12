@@ -113,17 +113,14 @@ class NeedsService:
         category: str,
         week_start: str,
     ) -> dict | None:
-        """Заявка раздела с учётом прав (ТЗ F4): head_nurse/head — любая.
+        """Заявка раздела (ТЗ F4, ADR-0036).
 
-        Медсестра: своя заявка — как есть; чужая отправленная — как есть;
-        чужой черновик — скрыт (None). Заявки нет — None.
+        Черновик общий для сестёр: старшая возвращает отправленную заявку в
+        черновик, и дополнить её может любая сестра, а не только автор. Поэтому
+        заявка видна всем, кому доступен раздел; user_id и role остаются в
+        подписи ради точек вызова и будущих ограничений по роли.
         """
-        request = self._store.get_request(base, point, category, week_start)
-        if request is None or self._has_full_rights(role):
-            return request
-        if request["author_id"] == user_id or request["status"] == statuses.SENT:
-            return request
-        return None
+        return self._store.get_request(base, point, category, week_start)
 
     def points_for_user(
         self,
@@ -177,12 +174,25 @@ class NeedsService:
         """
         self._validate_category(category)
         existing = self._store.get_request(base, point, category, week_start)
+        # Закрытая неделя — самый сильный запрет: его и называем первым, иначе
+        # «уже отправлена» скрыло бы настоящую причину отказа.
+        if self._store.is_closed(base, category, week_start):
+            raise NeedsClosed(
+                f"Неделя {week_start} для базы «{base}» закрыта — правки запрещены"
+            )
         if existing is not None:
-            # Правка существующей заявки: автор или полная роль (F4, F9).
-            if existing["author_id"] != user_id and not self._has_full_rights(role):
+            # Правка существующей заявки (ADR-0036): только черновик, и его
+            # может дополнить любая сестра — не только автор. Отправленную
+            # в работу возвращает откат (revert), а не правка.
+            if not statuses.REQUEST.can(existing["status"], statuses.EDIT, role):
                 raise NeedsForbidden(
-                    f"Правка чужой заявки ({base}/{point}, {week_start}) разрешена "
-                    f"только автору или старшей сестре"
+                    f"Заявка {base}/{point} за неделю {week_start} отправлена — "
+                    f"правка закрыта; вернуть её в черновик может старшая сестра"
+                )
+            if role != NURSE and not self._has_full_rights(role):
+                raise NeedsForbidden(
+                    f"Правка заявки ({base}/{point}, {week_start}) доступна "
+                    f"медсестре, старшей сестре или заведующему"
                 )
             author_id = existing["author_id"]  # F9: исходного автора не трогаем
         else:
@@ -192,10 +202,6 @@ class NeedsService:
                     f"Создание заявки доступно медсестре, старшей сестре или заведующему"
                 )
             author_id = user_id
-        if self._store.is_closed(base, category, week_start):
-            raise NeedsClosed(
-                f"Неделя {week_start} для базы «{base}» закрыта — правки запрещены"
-            )
         snapshots = self._snapshot_lines(lines)
         self._validate_lines_section(category, snapshots)
         self._store.save_request(
@@ -216,7 +222,9 @@ class NeedsService:
     ) -> dict:
         """Отправить заявку раздела (статус 'sent'); возвращает заявку и предупреждения.
 
-        Права как у save: автор или полная роль. Закрытая неделя — NeedsClosed.
+        Отправить может любая сестра: черновик общий (ADR-0036). Закрытая
+        неделя — NeedsClosed. Повторная отправка уже отправленной заявки —
+        NeedsForbidden: сначала старшая возвращает её в черновик.
         Строки с qty == 0 не блокируют отправку (ТЗ F3/F4) — они попадают
         в warnings как 'item: 0'.
         """
@@ -225,18 +233,18 @@ class NeedsService:
             raise NeedsForbidden(
                 f"Заявки {base}/{point} за неделю {week_start} нет — отправлять нечего"
             )
-        if request["author_id"] != user_id and not self._has_full_rights(role):
-            raise NeedsForbidden(
-                f"Отправка чужой заявки ({base}/{point}) разрешена только "
-                f"автору или старшей сестре"
-            )
+        # Закрытая неделя — самый сильный запрет, называем его первым (как в save).
         if self._store.is_closed(base, category, week_start):
             raise NeedsClosed(
                 f"Неделя {week_start} для базы «{base}» закрыта — отправка запрещена"
             )
         # Переход «черновик → отправлено» объявлен в needs/statuses (ADR-0018):
-        # из закрытого статуса отправлять нечего, и это видно по таблице.
-        assert statuses.REQUEST.can(request["status"], statuses.SUBMIT, role)
+        # из отправленной заявки отправлять нечего, и это видно по таблице.
+        if not statuses.REQUEST.can(request["status"], statuses.SUBMIT, role):
+            raise NeedsForbidden(
+                f"Заявка {base}/{point} за неделю {week_start} уже отправлена — "
+                f"повторная отправка недоступна"
+            )
         self._store.set_status(request["id"], statuses.SENT)
         updated = self._store.get_request(base, point, category, week_start)
         assert updated is not None  # заявка существует — только что обновлена
@@ -246,6 +254,46 @@ class NeedsService:
             if line["qty"] == 0
         ]
         return {"request": updated, "warnings": warnings}
+
+    def revert(
+        self,
+        user_id: int,
+        role: str,
+        base: str,
+        point: str,
+        category: str,
+        week_start: str,
+    ) -> dict:
+        """Вернуть отправленную заявку в черновик (старшая сестра, ADR-0036).
+
+        Нужно, когда после отправки выяснилось, что точку надо дополнить: пока
+        заявка «отправлена», её не правит никто; после отката её может
+        дополнить любая сестра, а повторная отправка снова закрывает.
+        Закрытая неделя — NeedsClosed: сначала откройте её заново.
+        """
+        self._validate_category(category)
+        request = self._store.get_request(base, point, category, week_start)
+        if request is None:
+            raise NeedsForbidden(
+                f"Заявки {base}/{point} за неделю {week_start} нет — возвращать нечего"
+            )
+        if self._store.is_closed(base, category, week_start):
+            raise NeedsClosed(
+                f"Неделя {week_start} для базы «{base}» закрыта — сначала откройте её заново"
+            )
+        if request["status"] != statuses.SENT:
+            raise NeedsForbidden(
+                f"Заявка {base}/{point} за неделю {week_start} ещё не отправлена — "
+                f"возвращать в черновик нечего"
+            )
+        if not statuses.REQUEST.can(request["status"], statuses.REVERT, role):
+            raise NeedsForbidden(
+                "Вернуть заявку в черновик может старшая сестра или заведующий"
+            )
+        self._store.set_status(request["id"], statuses.DRAFT)
+        reverted = self._store.get_request(base, point, category, week_start)
+        assert reverted is not None  # заявка существует — только что обновлена
+        return reverted
 
     # ── каталог расходки (правка — старшая сестра и заведующий, ADR-0019) ──
 
@@ -383,7 +431,12 @@ class NeedsService:
         category: str,
         week_start: str | None = None,
     ) -> dict:
-        """Переоткрыть неделю для базы и раздела (только head_nurse/head)."""
+        """Переоткрыть неделю для базы и раздела (только head_nurse/head).
+
+        Вместе с неделей в черновик возвращаются её отправленные заявки: иначе
+        «Открыть заново» открывало бы неделю, но не заявки — их не правит никто,
+        пока не сделан откат (ADR-0036).
+        """
         if not statuses.WEEK.can(statuses.CLOSED, statuses.REOPEN, role):
             raise NeedsForbidden(
                 f"Переоткрытие недели доступно только старшей сестре или заведующему"
@@ -391,7 +444,8 @@ class NeedsService:
         self._validate_category(category)
         week_start = week_start or period.week_start()
         self._store.reopen(base, category, week_start)
-        return {"reopened": True}
+        reverted = self._store.revert_sent(base, category, week_start)
+        return {"reopened": True, "reverted": reverted}
 
     def is_closed(self, base: str, category: str, week_start: str | None = None) -> bool:
         """Закрыта ли неделя для базы и раздела (пасс-тру в хранилище)."""

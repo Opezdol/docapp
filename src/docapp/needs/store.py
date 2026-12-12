@@ -262,6 +262,22 @@ class SqliteNeedsStore(SqliteStore):
         )
         self._conn.commit()
 
+    def revert_sent(self, base: str, category: str, week_start: str) -> int:
+        """Вернуть все отправленные заявки базы и раздела в черновик.
+
+        Нужно при переоткрытии недели: кнопка «Открыть заново» обещает, что
+        правки и отправка снова доступны, а отправленную заявку не правит никто
+        (ADR-0036) — без этого неделя открывалась бы, а заявки оставались
+        закрытыми. Возвращает число откаченных заявок.
+        """
+        cur = self._conn.execute(
+            "UPDATE needs_requests SET status = ?, updated_at = ? "
+            "WHERE base = ? AND category = ? AND week_start = ? AND status = ?",
+            (statuses.DRAFT, now_iso(), base, category, week_start, statuses.SENT),
+        )
+        self._conn.commit()
+        return cur.rowcount
+
     def list_requests(self, base: str, category: str, week_start: str) -> list[dict]:
         """Все заявки базы и раздела за неделю (с lines)."""
         rows = self._conn.execute(

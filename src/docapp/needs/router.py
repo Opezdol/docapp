@@ -396,6 +396,35 @@ async def reopen_week(request: Request):
     return result
 
 
+@router.post("/api/revert")
+async def revert_request(request: Request):
+    """Вернуть отправленную заявку точки в черновик (только head_nurse/head).
+
+    Тело: {base, point, category, week?}. Ответ — {"request": {...}}.
+    После отката заявку может дополнить любая сестра (ADR-0036).
+    """
+    user = _api_user(request)
+    _require_full(user)
+    body = await request.json()
+    base = str(body.get("base") or "")
+    point = str(body.get("point") or "")
+    if not base or not point:
+        return JSONResponse({"error": "base и point обязательны"}, status_code=400)
+    category = _valid_category(body.get("category"))
+    week = body.get("week") or period.week_start()
+    try:
+        reverted = _service(request).revert(
+            user.id, user.role, base, point, category, week
+        )
+    except NeedsForbidden as exc:
+        return JSONResponse({"error": str(exc)}, status_code=403)
+    except NeedsClosed as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    return {"request": reverted}
+
+
 # ── отчёт-форма для аптеки ──────────────────────────────────────────
 
 def _report_agg(request: Request) -> tuple[dict, str]:

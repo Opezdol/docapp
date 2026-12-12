@@ -178,23 +178,33 @@ class TestTransitionsMechanics:
 
 
 class TestNeedsStatuses:
-    def test_edit_allowed_in_all_working_statuses(self):
-        for status in (NONE, DRAFT, SENT):
+    def test_edit_allowed_only_in_draft(self):
+        """Правка — пустой статус и черновик; отправленную возвращает откат (ADR-0036)."""
+        for status in (NONE, DRAFT):
             assert needs_statuses.REQUEST.can(status, needs_statuses.EDIT, NURSE) is True
+        assert needs_statuses.REQUEST.can(SENT, needs_statuses.EDIT, NURSE) is False
 
     def test_edit_requires_permission(self):
         """Врач к «Потребностям» отношения не имеет — перехода нет."""
         assert needs_statuses.REQUEST.can(DRAFT, needs_statuses.EDIT, DOCTOR) is False
 
-    def test_edit_goes_back_to_draft(self):
-        """После правки отправленная заявка снова черновик."""
+    def test_revert_returns_sent_to_draft_for_managers_only(self):
+        """Откат отправленной в черновик — только старшая сестра и заведующий."""
         assert (
-            needs_statuses.REQUEST.next_status(SENT, needs_statuses.EDIT, NURSE) == DRAFT
+            needs_statuses.REQUEST.next_status(SENT, needs_statuses.REVERT, HEAD_NURSE)
+            == DRAFT
         )
+        assert (
+            needs_statuses.REQUEST.next_status(SENT, needs_statuses.REVERT, HEAD) == DRAFT
+        )
+        assert needs_statuses.REQUEST.can(SENT, needs_statuses.REVERT, NURSE) is False
+        # откатывать нечего: черновик и пустой статус
+        assert needs_statuses.REQUEST.can(DRAFT, needs_statuses.REVERT, HEAD_NURSE) is False
+        assert needs_statuses.REQUEST.can(NONE, needs_statuses.REVERT, HEAD_NURSE) is False
 
-    def test_submit_from_draft_and_sent(self):
+    def test_submit_from_draft_only(self):
         assert needs_statuses.REQUEST.can(DRAFT, needs_statuses.SUBMIT, NURSE) is True
-        assert needs_statuses.REQUEST.can(SENT, needs_statuses.SUBMIT, NURSE) is True
+        assert needs_statuses.REQUEST.can(SENT, needs_statuses.SUBMIT, NURSE) is False
 
     def test_submit_from_empty_status_is_not_a_transition(self):
         """Отправлять пустую точку нечего — это не переход, а отсутствие заявки."""
@@ -203,6 +213,7 @@ class TestNeedsStatuses:
     def test_head_nurse_has_full_rights(self):
         for action in (needs_statuses.EDIT, needs_statuses.SUBMIT):
             assert needs_statuses.REQUEST.can(DRAFT, action, HEAD_NURSE) is True
+        assert needs_statuses.REQUEST.can(SENT, needs_statuses.REVERT, HEAD_NURSE) is True
         assert needs_statuses.WEEK.can(OPEN, needs_statuses.CLOSE, HEAD_NURSE) is True
 
     def test_week_close_and_reopen_only_for_managers(self):

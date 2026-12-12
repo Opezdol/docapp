@@ -89,6 +89,7 @@
       status: root.querySelector('.needs-request-status'),
       saveBtn: root.querySelector('.needs-save'),
       submitBtn: root.querySelector('.needs-submit'),
+      revertBtn: root.querySelector('.needs-revert'),
       lines: [],       // выбранные позиции: {item, unit, group, qty}
       readOnly: false, // просмотр (чужой отправленный / раздел закрыт)
     };
@@ -268,10 +269,22 @@
     return !!(closed[currentBase] && closed[currentBase][sec.key]);
   }
 
-  // Режим просмотра раздела: закрыт, либо чужой отправленный (для медсестры).
+  // Режим просмотра раздела (ADR-0036): отправленную заявку не правит никто,
+  // включая автора и старшую — сначала откат в черновик. Закрытая неделя тоже
+  // просмотр.
   function computeReadOnly(sec, req) {
     if (isClosedSection(sec)) return true;
-    return req.status === 'sent' && req.author_id !== MY_ID && !IS_FULL;
+    return req.status === 'sent';
+  }
+
+  // Текст статуса заявки раздела: чей черновик и что можно делать.
+  function describeRequest(sec, req) {
+    if (req.status === 'sent') {
+      return 'Заявка: отправлена — правки закрыты' +
+        (IS_FULL ? '. Верните её в черновик, чтобы дополнить.' : '; вернуть в черновик может старшая сестра.');
+    }
+    var other = req.author_id && req.author_id !== MY_ID;
+    return 'Заявка: черновик' + (other ? ' — общий, можно дополнить и сохранить' : '');
   }
 
   // Загрузить заявки обоих разделов точки (два независимых GET).
@@ -302,19 +315,19 @@
       });
       sec.readOnly = computeReadOnly(sec, req);
       renderLines(sec);
-      setStatus(sec,
-        'Заявка: ' + (req.status === 'sent' ? 'отправлена' : 'черновик') +
-        (sec.readOnly ? ' — просмотр (изменения заблокированы)' : '')
-      );
+      setStatus(sec, describeRequest(sec, req));
+      // Откат в черновик — только старшей сестре и заведующему (needs.manage).
+      if (sec.revertBtn) sec.revertBtn.hidden = !(IS_FULL && req.status === 'sent');
       if (sec.readOnly && isClosedSection(sec)) {
         showBanner('Раздел «' + sec.label + '» закрыт для базы «' + currentBase +
           '» — правки запрещены.', 'warn');
       }
     }).catch(function (err) {
       if (err.status === 404) {
-        // Заявки нет (или это чужой черновик, скрытый API) — пустая форма.
+        // Заявки нет — пустая форма.
         sec.lines = [];
         sec.readOnly = isClosedSection(sec);
+        if (sec.revertBtn) sec.revertBtn.hidden = true;
         renderLines(sec);
         setStatus(sec, sec.readOnly
           ? 'Раздел закрыт — правки недоступны.'
@@ -445,6 +458,31 @@
     }).catch(function (err) { showApiError(sec, err); }).finally(function () {
       sec.submitBtn.disabled = sec.readOnly;
     });
+  }
+
+  // «Вернуть в черновик»: старшая открывает отправленную заявку для доработки
+  // любой сестрой (ADR-0036). После отката заявка снова правится всеми.
+  function revertRequest(sec) {
+    if (!IS_FULL || !currentPoint) return;
+    var ok = window.confirm('Вернуть заявку раздела «' + sec.label + '» точки «' +
+      currentPoint + '» в черновик? Дополнить её сможет любая сестра.');
+    if (!ok) return;
+    if (sec.revertBtn) sec.revertBtn.hidden = true;
+    apiFetch('/needs/api/revert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        base: currentBase, point: currentPoint, category: sec.key, week: week,
+      }),
+    }).then(function (data) {
+      if (!data) return;
+      showBanner('Заявка раздела «' + sec.label + '» возвращена в черновик — ' +
+        'дополнить её может любая сестра.', 'ok');
+      return loadRequest(sec);
+    }).then(function () {
+      if (boardEl) loadBoard();
+      loadPointStatus();
+    }).catch(function (err) { showApiError(sec, err); });
   }
 
   // Показать ошибку API понятным сообщением: 409 — «раздел закрыт»,
@@ -778,6 +816,9 @@
 
     sec.saveBtn.addEventListener('click', function () { saveDraft(sec); });
     sec.submitBtn.addEventListener('click', function () { submitRequest(sec); });
+    if (sec.revertBtn) {
+      sec.revertBtn.addEventListener('click', function () { revertRequest(sec); });
+    }
   });
 
   // Клик по вкладке — переключить активный раздел.
