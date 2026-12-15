@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Картотека аппаратуры — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>Картотека аппаратуры</h1>
+
+  <form method="get" action="/inventory/items" class="inv-filter" autocomplete="off">
+    <input type="search" name="q" value="{{ q }}" placeholder="Инв. №, заводской, наименование, модель" aria-label="Поиск по картотеке">
+    <div class="inv-filter-row">
+      <select name="location" aria-label="Локация">
+        <option value="">Все локации</option>
+        {% for loc in location_options %}
+        <option value="{{ loc.id }}" {% if location_filter == loc.id %}selected{% endif %}>{{ loc.label }}</option>
+        {% endfor %}
+      </select>
+      <select name="category" aria-label="Категория">
+        <option value="">Все категории</option>
+        {% for cat in category_options %}
+        <option value="{{ cat.id }}" {% if category_filter == cat.id %}selected{% endif %}>{{ cat.name }}</option>
+        {% endfor %}
+      </select>
+      <select name="status" aria-label="Статус">
+        <option value="">Все статусы</option>
+        {% for st in status_order %}
+        <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ status_labels[st] }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="inv-actions">
+      <button type="submit" class="btn primary">Найти</button>
+      <a class="btn" href="/inventory/items">Сбросить</a>
+      {% if can_manage %}<a class="btn" href="/inventory/items/new">Добавить аппарат</a>{% endif %}
+    </div>
+  </form>
+
+  <p class="hint">Найдено: {{ rows|length }}</p>
+
+  <ul class="inv-list">
+    {% for row in rows %}
+    <li class="inv-row">
+      <a class="inv-row-link" href="/inventory/items/{{ row.item.id }}">
+        <span class="inv-row-title">
+          <strong>{{ row.item.name }}</strong>
+          <span class="inv-row-inv">№ {{ row.item.inv_number }}</span>
+        </span>
+        <span class="inv-row-sub">
+          {{ row.category.name if row.category else "—" }}{% if row.item.model %} · {{ row.item.model }}{% endif %}
+        </span>
+        <span class="inv-row-meta">
+          <span class="inv-row-loc">{{ row.location.label if row.location else "—" }}</span>
+          <span class="inv-status inv-status-{{ row.item.status }}">{{ status_labels[row.item.status] }}</span>
+        </span>
+      </a>
+    </li>
+    {% else %}
+    <li class="empty">Аппаратов не найдено.</li>
+    {% endfor %}
+  </ul>
+
+  <div class="inv-actions">
+    <a class="btn" href="/inventory">Назад к обзору</a>
+  </div>
+</div>
+{% endblock %}

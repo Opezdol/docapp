@@ -26,7 +26,7 @@ class TestPermissionsTable:
 
     def test_permissions_are_namespaced(self):
         """Разрешение всегда «модуль.действие» — от этого зависит меню."""
-        modules = {"records", "scales", "wiki", "needs", "duty", "distribution", "signatures", "admin"}
+        modules = {"records", "scales", "wiki", "needs", "duty", "distribution", "signatures", "admin", "inventory"}
         for role, granted in access.ALLOWED.items():
             for permission in granted:
                 module, _, action = permission.partition(".")
@@ -61,6 +61,17 @@ class TestPermissionsTable:
             (HEAD, access.NEEDS_CATALOG, True),
             (DOCTOR, access.DISTRIBUTION_MANAGE, False),
             (HEAD_NURSE, access.DISTRIBUTION_MANAGE, False),
+            # «Инвентаризация» (ADR-0041): смотреть/сканировать — сестра, старшая,
+            # заведующий; вести картотеку — только старшая и заведующий.
+            (NURSE, access.INVENTORY_VIEW, True),
+            (NURSE, access.INVENTORY_MANAGE, False),
+            (HEAD_NURSE, access.INVENTORY_VIEW, True),
+            (HEAD_NURSE, access.INVENTORY_MANAGE, True),
+            (HEAD, access.INVENTORY_VIEW, True),
+            (HEAD, access.INVENTORY_MANAGE, True),
+            (DOCTOR, access.INVENTORY_VIEW, False),
+            (DOCTOR, access.INVENTORY_MANAGE, False),
+            (EDITOR, access.INVENTORY_VIEW, False),
             # редактор — врач с правом курирования документов
             (EDITOR, access.RECORDS_EDIT, True),
             (EDITOR, access.WIKI_CURATE, True),
@@ -116,7 +127,7 @@ class TestMenu:
 
     def test_covers_all_menu_modules(self):
         modules = {item.module for item in access.MENU}
-        assert modules == {"records", "scales", "wiki", "needs", "duty", "distribution", "admin"}
+        assert modules == {"records", "scales", "wiki", "needs", "duty", "distribution", "admin", "inventory"}
 
     def test_paths_are_unique(self):
         paths = [item.path for item in access.MENU]
@@ -128,8 +139,8 @@ class TestMenu:
             # «Распределение» — раздел заведующего (ADR-0024); «Чат» до доработки
             # виден только заведующему и редактору (12.09.2026).
             (DOCTOR, ["Анестезии", "Шкалы", "Дежурства"]),
-            (NURSE, ["Анестезии", "Потребности"]),
-            (HEAD_NURSE, ["Анестезии", "Потребности", "Панель"]),  # вкладка «Препараты», ADR-0040
+            (NURSE, ["Анестезии", "Потребности", "Инвентаризация"]),
+            (HEAD_NURSE, ["Анестезии", "Потребности", "Инвентаризация", "Панель"]),  # вкладка «Препараты», ADR-0040
             (
                 HEAD,
                 [
@@ -139,6 +150,7 @@ class TestMenu:
                     "Потребности",
                     "Дежурства",
                     "Распределение",
+                    "Инвентаризация",
                     "Панель",
                 ],
             ),

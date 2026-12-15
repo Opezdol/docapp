@@ -75,6 +75,7 @@ class TestOneFile:
         assert [(r["module"], r["version"]) for r in rows] == [
             ("admin", 1),
             ("duty", 1),
+            ("inventory", 1),
             ("needs", 3),
             ("people", 2),
             ("records", 4),

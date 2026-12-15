@@ -1,0 +1,148 @@
+/* «Инвентаризация» — картотека аппаратуры (ADR-0041). */
+
+.inv-form { display: flex; flex-direction: column; gap: 12px; }
+
+.inv-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: #444; }
+
+.inv-field input,
+.inv-field select,
+.inv-field textarea { width: 100%; }
+
+.inv-field textarea {
+  font: inherit;
+  padding: 12px;
+  border: 1px solid #c5cdd9;
+  border-radius: 8px;
+  min-height: 80px;
+  resize: vertical;
+  background: #fff;
+}
+
+.inv-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+
+.inv-filter { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+
+.inv-filter-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+
+.inv-inline-form { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.inv-inline-form input { flex: 1; }
+
+.inv-cat-form { display: flex; gap: 8px; align-items: center; flex: 1; }
+.inv-cat-form input { flex: 1; min-width: 0; }
+
+.inv-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.inv-card-head h1 { margin-bottom: 4px; }
+
+.inv-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.inv-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid #e3e8ef;
+  border-radius: 10px;
+  text-decoration: none;
+  color: inherit;
+  background: #f8fafc;
+}
+.inv-stat-value { font-size: 1.35rem; font-weight: 700; color: #1565c0; }
+.inv-stat-label { font-size: 0.8rem; color: #666; }
+
+.inv-status-list { list-style: none; margin: 0; padding: 0; }
+.inv-status-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #eef1f5;
+}
+.inv-status-list li:last-child { border-bottom: none; }
+.inv-count { font-weight: 600; }
+
+.inv-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: #333;
+  white-space: nowrap;
+}
+.inv-status::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #9e9e9e;
+  flex: none;
+}
+.inv-status-in_use::before { background: #2e7d32; }
+.inv-status-repair::before { background: #e69500; }
+.inv-status-storage_temp::before { background: #1565c0; }
+.inv-status-written_off::before { background: #9e9e9e; }
+.inv-status-lost::before { background: #b71c1c; }
+
+.inv-list { list-style: none; margin: 0; padding: 0; }
+.inv-row { border-bottom: 1px solid #eef1f5; }
+.inv-row:last-child { border-bottom: none; }
+
+.inv-row-link {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 0;
+  text-decoration: none;
+  color: inherit;
+}
+.inv-row-link:active { background: #f5f8fc; }
+
+.inv-row-plain {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 0;
+}
+.inv-row-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.inv-row-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+
+.inv-row-title { font-size: 1rem; }
+.inv-row-inv { color: #1565c0; font-weight: 600; white-space: nowrap; }
+.inv-row-sub { font-size: 0.88rem; color: #555; }
+.inv-row-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 0.85rem; color: #555; }
+.inv-row-loc { color: #555; }
+
+.inv-archived {
+  display: inline-block;
+  font-size: 0.75rem;
+  color: #777;
+  border: 1px solid #d5dbe4;
+  border-radius: 6px;
+  padding: 1px 6px;
+  margin-left: 4px;
+}
+
+.inv-events { list-style: none; margin: 0; padding: 0; }
+.inv-event {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid #eef1f5;
+}
+.inv-event:last-child { border-bottom: none; }
+.inv-event-text { font-size: 0.95rem; }
+.inv-event-meta { font-size: 0.8rem; color: #777; }
+
+@media (max-width: 480px) {
+  .inv-filter-row { grid-template-columns: 1fr; }
+  .inv-stats { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .inv-stat { padding: 8px; }
+  .inv-stat-value { font-size: 1.2rem; }
+}

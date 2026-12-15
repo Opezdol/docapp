@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Локации — Инвентаризация — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <div class="inv-card-head">
+    <h1>Локации</h1>
+    {% if can_manage %}<a class="btn primary" href="/inventory/locations/new">Добавить локацию</a>{% endif %}
+  </div>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+
+  <ul class="inv-list">
+    {% for loc in locations %}
+    <li class="inv-row inv-row-plain">
+      <div class="inv-row-body">
+        <span class="inv-row-title">
+          <strong>{{ loc.label }}</strong>
+          {% if not loc.active %}<span class="inv-archived">в архиве</span>{% endif %}
+        </span>
+        <span class="inv-row-sub">
+          {{ kind_labels[loc.kind] }}{% if loc.kind == "or" %}
+          · база {{ loc.base }} · №{{ loc.number }}{% if loc.building %} · {{ loc.building }}{% endif %}{% if loc.floor %} · {{ loc.floor }} этаж{% endif %}{% if loc.profile %} · {{ loc.profile }}{% endif %}
+          {% endif %}
+        </span>
+      </div>
+      {% if can_manage %}
+      <div class="inv-row-actions">
+        <a class="btn" href="/inventory/locations/{{ loc.id }}/edit">Изменить</a>
+        {% if loc.active %}
+        <form method="post" action="/inventory/locations/{{ loc.id }}/archive" class="inline">
+          <button type="submit" class="btn">В архив</button>
+        </form>
+        {% else %}
+        <form method="post" action="/inventory/locations/{{ loc.id }}/restore" class="inline">
+          <button type="submit" class="btn">Вернуть</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
+    </li>
+    {% else %}
+    <li class="empty">Локаций нет.</li>
+    {% endfor %}
+  </ul>
+
+  <div class="inv-actions">
+    <a class="btn" href="/inventory">Назад к обзору</a>
+  </div>
+</div>
+{% endblock %}

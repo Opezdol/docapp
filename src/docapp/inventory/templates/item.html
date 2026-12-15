@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ item.name }} — Инвентаризация — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <div class="inv-card-head">
+    <h1>{{ item.name }}</h1>
+    <span class="inv-status inv-status-{{ item.status }}">{{ status_label }}</span>
+  </div>
+
+  <dl class="kv">
+    <dt>Инв. номер</dt>
+    <dd>{{ item.inv_number }}</dd>
+    <dt>Заводской номер</dt>
+    <dd>{{ item.serial_number }}</dd>
+    <dt>Категория</dt>
+    <dd>{{ category.name if category else "—" }}</dd>
+    <dt>Модель</dt>
+    <dd>{{ item.model or "—" }}</dd>
+    <dt>Год выпуска</dt>
+    <dd>{{ item.year if item.year else "—" }}</dd>
+    <dt>Дата ввода в эксплуатацию</dt>
+    <dd>{{ commissioned_label or "—" }}</dd>
+    <dt>Локация</dt>
+    <dd>{{ location.label if location else "—" }}</dd>
+    <dt>Примечание</dt>
+    <dd>{{ item.note or "—" }}</dd>
+  </dl>
+
+  <div class="inv-actions">
+    {% if can_manage %}<a class="btn primary" href="/inventory/items/{{ item.id }}/edit">Изменить</a>{% endif %}
+    <a class="btn" href="/inventory/items">К картотеке</a>
+  </div>
+  <p class="hint">Заведён: {{ created_at }} · {{ created_by_name }} · Изменён: {{ updated_at }}</p>
+</div>
+
+<div class="card">
+  <h2>История</h2>
+  <ul class="inv-events">
+    {% for ev in events %}
+    <li class="inv-event">
+      <span class="inv-event-text">{{ ev.text }}</span>
+      <span class="inv-event-meta">{{ ev.at }}{% if ev.who != "—" %} · {{ ev.who }}{% endif %}</span>
+    </li>
+    {% else %}
+    <li class="empty">Записей нет.</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

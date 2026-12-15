@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{% if location %}Правка локации{% else %}Новая локация{% endif %} — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>{% if location %}Правка локации{% else %}Новая локация{% endif %}</h1>
+  <p class="hint">Для операционной укажите номер и базу, остальное — если известно. Для склада и внешней локации достаточно названия.</p>
+
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+
+  <form method="post" action="{% if location %}/inventory/locations/{{ location.id }}/edit{% else %}/inventory/locations{% endif %}" class="inv-form" autocomplete="off">
+    <label class="inv-field">
+      <span>Вид *</span>
+      <select name="kind" required>
+        {% for kind in kinds %}
+        <option value="{{ kind }}" {% if values.kind == kind %}selected{% endif %}>{{ kind_labels[kind] }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="inv-field">
+      <span>Номер операционной</span>
+      <input type="text" name="number" value="{{ values.number }}" maxlength="20" placeholder="14">
+    </label>
+    <label class="inv-field">
+      <span>База</span>
+      <input type="text" name="base" value="{{ values.base }}" maxlength="60" placeholder="Таймырская">
+    </label>
+    <label class="inv-field">
+      <span>Корпус</span>
+      <input type="text" name="building" value="{{ values.building }}" maxlength="80" placeholder="экстренное крыло">
+    </label>
+    <label class="inv-field">
+      <span>Этаж</span>
+      <input type="text" name="floor" value="{{ values.floor }}" maxlength="20" placeholder="2">
+    </label>
+    <label class="inv-field">
+      <span>Профиль</span>
+      <input type="text" name="profile" value="{{ values.profile }}" maxlength="120" placeholder="Травма 1">
+    </label>
+    <label class="inv-field">
+      <span>Название (для склада и внешней локации) *</span>
+      <input type="text" name="name" value="{{ values.name }}" maxlength="120">
+    </label>
+    <div class="inv-actions">
+      <button type="submit" class="btn primary">Сохранить</button>
+      <a class="btn" href="/inventory/locations">Отмена</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

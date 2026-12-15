@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Инвентаризация — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>Инвентаризация</h1>
+  <p class="hint">Аппаратура отделения: что числится, где находится и кто её передавал.</p>
+</div>
+
+<div class="card">
+  <div class="inv-stats">
+    <a class="inv-stat" href="/inventory/items">
+      <span class="inv-stat-value">{{ stats.total }}</span>
+      <span class="inv-stat-label">аппаратов</span>
+    </a>
+    <span class="inv-stat">
+      <span class="inv-stat-value">{{ stats.operating_rooms }}</span>
+      <span class="inv-stat-label">операционных</span>
+    </span>
+    <span class="inv-stat">
+      <span class="inv-stat-value">{{ stats.categories }}</span>
+      <span class="inv-stat-label">категорий</span>
+    </span>
+  </div>
+  <div class="inv-actions">
+    <a class="btn primary" href="/inventory/items">Картотека</a>
+    {% if can_manage %}<a class="btn" href="/inventory/items/new">Добавить аппарат</a>{% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <h2>По статусам</h2>
+  <ul class="inv-status-list">
+    {% for row in status_rows %}
+    <li>
+      <span class="inv-status inv-status-{{ row.key }}">{{ row.label }}</span>
+      <span class="inv-count">{{ row.count }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+
+<div class="card">
+  <h2>Справочники</h2>
+  <div class="inv-actions">
+    <a class="btn" href="/inventory/locations">Локации · {{ stats.locations }}</a>
+    <a class="btn" href="/inventory/categories">Категории · {{ stats.categories }}</a>
+  </div>
+</div>
+{% endblock %}

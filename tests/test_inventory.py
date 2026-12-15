@@ -1,0 +1,390 @@
+"""Тесты правил модуля «Инвентаризация»: картотека, справочники, история (ADR-0041)."""
+
+import pytest
+
+from docapp.inventory import labels
+from docapp.inventory.service import (
+    DEFAULT_CATEGORIES,
+    TOKEN_ALPHABET,
+    TOKEN_LENGTH,
+    InventoryError,
+    InventoryService,
+)
+from docapp.inventory.store import SqliteInventoryStore
+from factories import make_db
+
+
+@pytest.fixture
+def store(tmp_path):
+    database = make_db(tmp_path)
+    value = SqliteInventoryStore(database)
+    yield value
+    value.close_conn()
+
+
+@pytest.fixture
+def service(store):
+    value = InventoryService(store)
+    value.ensure_defaults()
+    return value
+
+
+def _category_id(service, name="ИВЛ"):
+    category = next(c for c in service.list_categories() if c.name == name)
+    assert category.id is not None
+    return category.id
+
+
+def _storage_id(service):
+    location = next(l for l in service.list_locations() if l.kind == labels.LOCATION_STORAGE)
+    assert location.id is not None
+    return location.id
+
+
+def _or_location(service, number="14", base="Таймырская", **extra):
+    return service.add_location(kind="or", number=number, base=base, **extra)
+
+
+def _create(service, **overrides):
+    data = {
+        "inv_number": "0012345",
+        "serial_number": "SN-100",
+        "name": "Аппарат наркозно-дыхательный",
+        "category_id": _category_id(service),
+        "location_id": _storage_id(service),
+        "model": "Prima",
+        "year": "2020",
+        "commissioned_at": "2021-03-15",
+        "note": "",
+    }
+    data.update(overrides)
+    return service.create_item(1, **data)
+
+
+class TestDefaults:
+    def test_starts_with_storage_and_outside(self, service):
+        locations = service.list_locations()
+        assert [loc.label for loc in locations] == ["Склад", "Вне отделения"]
+        assert [loc.kind for loc in locations] == ["storage", "outside"]
+
+    def test_starts_with_default_categories(self, service):
+        names = [category.name for category in service.list_categories()]
+        assert names == list(DEFAULT_CATEGORIES)
+
+    def test_defaults_are_idempotent(self, service):
+        service.ensure_defaults()
+        assert len(service.list_locations()) == 2
+        assert len(service.list_categories()) == len(DEFAULT_CATEGORIES)
+
+
+class TestItemCreate:
+    def test_creates_item_with_token_and_event(self, service, store):
+        item = _create(service)
+        assert item.id is not None
+        assert len(item.token) == TOKEN_LENGTH
+        assert set(item.token) <= set(TOKEN_ALPHABET)
+        assert item.status == labels.STATUS_IN_USE
+        assert item.year == 2020
+        assert item.commissioned_at == "2021-03-15"
+        assert item.created_by == 1
+        events = service.list_events(item.id)
+        assert [event.kind for event in events] == [labels.EVENT_CREATED]
+
+    def test_tokens_differ_between_items(self, service):
+        first = _create(service, inv_number="001", serial_number="SN-1")
+        second = _create(service, inv_number="002", serial_number="SN-2")
+        assert first.token != second.token
+        assert service.get_item_by_token(second.token) == second
+
+    def test_empty_required_fields(self, service):
+        with pytest.raises(InventoryError, match="Заполните поле «Инв. номер»"):
+            _create(service, inv_number="  ")
+        with pytest.raises(InventoryError, match="Заполните поле «Заводской номер»"):
+            _create(service, serial_number="")
+        with pytest.raises(InventoryError, match="Заполните поле «Наименование»"):
+            _create(service, name="")
+
+    def test_unknown_category_or_location(self, service):
+        with pytest.raises(InventoryError, match="Категория не найдена"):
+            _create(service, category_id=999)
+        with pytest.raises(InventoryError, match="Локация не найдена"):
+            _create(service, location_id=999)
+        with pytest.raises(InventoryError, match="Выберите категорию"):
+            _create(service, category_id="")
+        with pytest.raises(InventoryError, match="Выберите локацию"):
+            _create(service, location_id="")
+
+    def test_invalid_year_and_date(self, service):
+        with pytest.raises(InventoryError, match="Год выпуска"):
+            _create(service, year="1700")
+        with pytest.raises(InventoryError, match="Год выпуска"):
+            _create(service, year="двадцать")
+        with pytest.raises(InventoryError, match="ГГГГ-ММ-ДД"):
+            _create(service, commissioned_at="15.03.2021")
+
+    def test_optional_year_and_date(self, service):
+        item = _create(service, year="", commissioned_at="")
+        assert item.year is None
+        assert item.commissioned_at == ""
+
+    def test_duplicate_inventory_number_case_insensitive(self, service):
+        _create(service, inv_number="ABC-001")
+        with pytest.raises(InventoryError, match="уже есть"):
+            _create(service, inv_number="abc-001", serial_number="SN-2")
+
+
+class TestItemUpdate:
+    def test_changes_fields_and_records_history(self, service):
+        item = _create(service)
+        updated = service.update_item(
+            2,
+            item.id,
+            inv_number=item.inv_number,
+            serial_number=item.serial_number,
+            name=item.name,
+            category_id=item.category_id,
+            model="Prima Plus",
+            year="2021",
+            commissioned_at=item.commissioned_at,
+            location_id=item.location_id,
+            note="после ремонта",
+        )
+        assert updated.model == "Prima Plus"
+        assert updated.year == 2021
+        assert updated.note == "после ремонта"
+        events = service.list_events(item.id)
+        assert events[0].kind == labels.EVENT_EDITED
+        assert "модель" in events[0].note
+        assert "год выпуска" in events[0].note
+        assert events[0].by_id == 2
+
+    def test_move_records_moved_event(self, service):
+        item = _create(service)
+        room = _or_location(service)
+        assert room.id is not None
+        service.update_item(
+            1,
+            item.id,
+            inv_number=item.inv_number,
+            serial_number=item.serial_number,
+            name=item.name,
+            category_id=item.category_id,
+            model=item.model,
+            year=item.year,
+            commissioned_at=item.commissioned_at,
+            location_id=room.id,
+            note=item.note,
+        )
+        events = service.list_events(item.id)
+        moved = events[0]
+        assert moved.kind == labels.EVENT_MOVED
+        assert moved.from_location_id == item.location_id
+        assert moved.to_location_id == room.id
+        assert "Склад" in moved.note
+        assert "Таймырская" in moved.note
+        assert service.get_item(item.id).location_id == room.id
+
+    def test_no_changes_do_not_add_event(self, service):
+        item = _create(service)
+        before = len(service.list_events(item.id))
+        service.update_item(
+            1,
+            item.id,
+            inv_number=item.inv_number,
+            serial_number=item.serial_number,
+            name=item.name,
+            category_id=item.category_id,
+            model=item.model,
+            year=item.year,
+            commissioned_at=item.commissioned_at,
+            location_id=item.location_id,
+            note=item.note,
+        )
+        assert len(service.list_events(item.id)) == before
+
+    def test_duplicate_inventory_number_on_update(self, service):
+        first = _create(service, inv_number="A-1", serial_number="SN-1")
+        second = _create(service, inv_number="A-2", serial_number="SN-2")
+        with pytest.raises(InventoryError, match="уже есть"):
+            service.update_item(
+                1,
+                second.id,
+                inv_number="A-1",
+                serial_number=second.serial_number,
+                name=second.name,
+                category_id=second.category_id,
+                model=second.model,
+                year=second.year,
+                commissioned_at=second.commissioned_at,
+                location_id=second.location_id,
+                note=second.note,
+            )
+        assert service.get_item(first.id).inv_number == "A-1"
+
+    def test_status_is_kept_on_update(self, service):
+        item = _create(service)
+        updated = service.update_item(
+            1,
+            item.id,
+            inv_number=item.inv_number,
+            serial_number=item.serial_number,
+            name=item.name,
+            category_id=item.category_id,
+            model="Другая",
+            year=item.year,
+            commissioned_at=item.commissioned_at,
+            location_id=item.location_id,
+            note=item.note,
+        )
+        assert updated.status == labels.STATUS_IN_USE
+
+
+class TestListAndSearch:
+    def test_filters_by_location_category_status(self, service):
+        room = _or_location(service)
+        ivl = _create(service, inv_number="1", serial_number="S1")
+        service.update_item(
+            1,
+            ivl.id,
+            inv_number=ivl.inv_number,
+            serial_number=ivl.serial_number,
+            name=ivl.name,
+            category_id=ivl.category_id,
+            model=ivl.model,
+            year=ivl.year,
+            commissioned_at=ivl.commissioned_at,
+            location_id=room.id,
+            note=ivl.note,
+        )
+        _create(
+            service,
+            inv_number="2",
+            serial_number="S2",
+            name="Дефибриллятор",
+            category_id=_category_id(service, "Дефибриллятор"),
+        )
+        assert [i.inv_number for i in service.list_items(location_id=room.id)] == ["1"]
+        assert [i.inv_number for i in service.list_items(status="repair")] == []
+        assert [
+            i.inv_number for i in service.list_items(category_id=_category_id(service, "Дефибриллятор"))
+        ] == ["2"]
+
+    def test_search_is_case_insensitive_for_cyrillic(self, service):
+        _create(service, inv_number="100", serial_number="SN-AAA", name="Инфузомат", category_id=_category_id(service, "Инфузомат"))
+        _create(service, inv_number="200", serial_number="SN-BBB", name="Дефибриллятор", category_id=_category_id(service, "Дефибриллятор"))
+        found = service.list_items(q="дефибр")
+        assert [item.inv_number for item in found] == ["200"]
+        assert [item.inv_number for item in service.list_items(q="sn-aaa")] == ["100"]
+        assert service.list_items(q="нет такого") == []
+
+    def test_stats(self, service):
+        _create(service, inv_number="1", serial_number="S1")
+        _create(service, inv_number="2", serial_number="S2")
+        _or_location(service)
+        stats = service.stats()
+        assert stats["total"] == 2
+        assert stats["by_status"] == {labels.STATUS_IN_USE: 2}
+        assert stats["operating_rooms"] == 1
+        assert stats["locations"] == 3
+        assert stats["categories"] == len(DEFAULT_CATEGORIES)
+
+
+class TestLocations:
+    def test_label_of_operating_room(self, service):
+        room = _or_location(
+            service, number="14", base="Таймырская", building="экстренное крыло",
+            floor="2", profile="Травма 1",
+        )
+        assert room.label == "Таймырская · №14 · Травма 1 (экстренное крыло, 2 этаж)"
+
+    def test_operating_room_requires_number_and_base(self, service):
+        with pytest.raises(InventoryError, match="номер операционной"):
+            service.add_location(kind="or", base="Таймырская")
+        with pytest.raises(InventoryError, match="базу"):
+            service.add_location(kind="or", number="1")
+
+    def test_duplicate_operating_room(self, service):
+        _or_location(service, number="1", base="Ленская")
+        with pytest.raises(InventoryError, match="уже есть в справочнике"):
+            _or_location(service, number=" 1 ", base="ленская")
+        _or_location(service, number="1", base="Таймырская")
+
+    def test_non_room_requires_name_and_clears_fields(self, service):
+        with pytest.raises(InventoryError, match="название локации"):
+            service.add_location(kind="storage")
+        pantry = service.add_location(
+            kind="storage", name="Склад расходников", number="1", base="Ленская"
+        )
+        assert pantry.label == "Склад расходников"
+        assert pantry.number == ""
+        assert pantry.base == ""
+
+    def test_invalid_kind(self, service):
+        with pytest.raises(InventoryError, match="вид локации"):
+            service.add_location(kind="garage", name="Гараж")
+
+    def test_update_location(self, service):
+        room = _or_location(service)
+        updated = service.update_location(
+            room.id, kind="or", number="15", base="Таймырская", profile="Урология 1"
+        )
+        assert updated.label == "Таймырская · №15 · Урология 1"
+        assert service.get_location(room.id).label == "Таймырская · №15 · Урология 1"
+
+    def test_archive_only_empty_location(self, service):
+        room = _or_location(service)
+        item = _create(service, location_id=room.id)
+        with pytest.raises(InventoryError, match="числится аппаратов: 1"):
+            service.set_location_active(room.id, False)
+        assert service.get_location(room.id).active is True
+        # Перемещаем аппарат — теперь комнату можно убрать в архив.
+        service.update_item(
+            1, item.id, inv_number=item.inv_number, serial_number=item.serial_number,
+            name=item.name, category_id=item.category_id, model=item.model,
+            year=item.year, commissioned_at=item.commissioned_at,
+            location_id=_storage_id(service), note=item.note,
+        )
+        archived = service.set_location_active(room.id, False)
+        assert archived.active is False
+        assert all(loc.id != room.id for loc in service.list_locations())
+        assert any(loc.id == room.id for loc in service.list_locations(include_inactive=True))
+        restored = service.set_location_active(room.id, True)
+        assert restored.active is True
+
+
+class TestCategories:
+    def test_add_and_duplicate(self, service):
+        added = service.add_category("УЗИ")
+        assert added.id is not None
+        with pytest.raises(InventoryError, match="уже есть"):
+            service.add_category("узи")
+        with pytest.raises(InventoryError, match="название категории"):
+            service.add_category("  ")
+
+    def test_rename_and_duplicate(self, service):
+        category = service.add_category("УЗИ")
+        renamed = service.rename_category(category.id, "УЗИ-аппараты")
+        assert renamed.name == "УЗИ-аппараты"
+        with pytest.raises(InventoryError, match="уже есть"):
+            service.rename_category(category.id, "ИВЛ")
+        with pytest.raises(InventoryError, match="не найдена"):
+            service.rename_category(9999, "Что-то")
+
+    def test_hidden_category_not_usable_for_new_item(self, service):
+        category = service.add_category("УЗИ")
+        service.set_category_active(category.id, False)
+        assert all(c.id != category.id for c in service.list_categories())
+        with pytest.raises(InventoryError, match="Категория скрыта"):
+            _create(service, category_id=category.id)
+
+    def test_hidden_category_kept_when_editing_item(self, service):
+        category = service.add_category("УЗИ")
+        item = _create(service, category_id=category.id)
+        service.set_category_active(category.id, False)
+        updated = service.update_item(
+            1, item.id, inv_number=item.inv_number, serial_number=item.serial_number,
+            name=item.name, category_id=category.id, model="Новая модель",
+            year=item.year, commissioned_at=item.commissioned_at,
+            location_id=item.location_id, note=item.note,
+        )
+        assert updated.model == "Новая модель"

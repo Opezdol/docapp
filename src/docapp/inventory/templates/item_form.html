@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}{% if item %}Правка аппарата{% else %}Новый аппарат{% endif %} — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>{% if item %}Правка аппарата{% else %}Новый аппарат{% endif %}</h1>
+  {% if item %}
+  <p class="hint">Инв. номер {{ item.inv_number }} · <a href="/inventory/items/{{ item.id }}">вернуться к карточке</a></p>
+  {% else %}
+  <p class="hint">После сохранения аппарату присваивается внутренний код для QR-наклейки.</p>
+  {% endif %}
+
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+
+  <form method="post" action="{% if item %}/inventory/items/{{ item.id }}/edit{% else %}/inventory/items{% endif %}" class="inv-form" autocomplete="off">
+    <label class="inv-field">
+      <span>Инв. номер *</span>
+      <input type="text" name="inv_number" value="{{ values.inv_number }}" required maxlength="50">
+    </label>
+    <label class="inv-field">
+      <span>Заводской номер *</span>
+      <input type="text" name="serial_number" value="{{ values.serial_number }}" required maxlength="100">
+    </label>
+    <label class="inv-field">
+      <span>Наименование *</span>
+      <input type="text" name="name" value="{{ values.name }}" required maxlength="200">
+    </label>
+    <label class="inv-field">
+      <span>Категория *</span>
+      <select name="category_id" required>
+        <option value="">Выберите категорию</option>
+        {% for cat in categories %}
+        <option value="{{ cat.id }}" {% if values.category_id == cat.id|string %}selected{% endif %}>{{ cat.name }}{% if not cat.active %} (скрыта){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="inv-field">
+      <span>Модель</span>
+      <input type="text" name="model" value="{{ values.model }}" maxlength="120">
+    </label>
+    <label class="inv-field">
+      <span>Год выпуска</span>
+      <input type="text" inputmode="numeric" name="year" value="{{ values.year }}" maxlength="4" placeholder="2021">
+    </label>
+    <label class="inv-field">
+      <span>Дата ввода в эксплуатацию</span>
+      <input type="date" name="commissioned_at" value="{{ values.commissioned_at }}">
+    </label>
+    <label class="inv-field">
+      <span>Локация *</span>
+      <select name="location_id" required>
+        <option value="">Выберите локацию</option>
+        {% for loc in locations %}
+        <option value="{{ loc.id }}" {% if values.location_id == loc.id|string %}selected{% endif %}>{{ loc.label }}{% if not loc.active %} (архив){% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="inv-field">
+      <span>Примечание</span>
+      <textarea name="note" rows="3" maxlength="1000">{{ values.note }}</textarea>
+    </label>
+    <div class="inv-actions">
+      <button type="submit" class="btn primary">Сохранить</button>
+      <a class="btn" href="{% if item %}/inventory/items/{{ item.id }}{% else %}/inventory/items{% endif %}">Отмена</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

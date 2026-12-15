@@ -357,6 +357,7 @@ class TestAppMenu:
         assert "Чат" not in r.text
         assert "Потребности" in r.text
         assert 'href="/needs"' in r.text
+        assert "Инвентаризация" in r.text
 
     def test_doctor_menu_hides_chat_and_needs(self, client):
         # «Чат» закрыт до доработки (12.09.2026), «Потребности» врачу недоступны.
@@ -364,6 +365,7 @@ class TestAppMenu:
         r = client.get("/")
         assert "Чат" not in r.text
         assert "Потребности" not in r.text
+        assert "Инвентаризация" not in r.text
         assert "Дежурства" in r.text
 
     def test_head_nurse_menu(self, client):
@@ -373,13 +375,14 @@ class TestAppMenu:
         r = client.get("/")
         assert "Чат" not in r.text
         assert "Потребности" in r.text
+        assert "Инвентаризация" in r.text
         assert "Дежурства" not in r.text
 
     def test_head_menu_shows_all_four(self, client):
         # заведующий видит все разделы, включая «Дежурства»
         _login(client, login="zav", password="zav_pass")
         r = client.get("/")
-        for label in ("Анестезии", "Чат", "Потребности", "Дежурства"):
+        for label in ("Анестезии", "Чат", "Потребности", "Дежурства", "Инвентаризация"):
             assert label in r.text
 
     def test_menu_is_rendered_from_permissions(self, client):

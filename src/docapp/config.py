@@ -31,6 +31,17 @@ def signatures_dir() -> Path:
     return Path(override) if override else DATA_DIR / "signatures"
 
 
+def inventory_dir() -> Path:
+    """Папка фото актов «Инвентаризации» (ADR-0041).
+
+    Как у подписей и PDF-источников (ADR-0020, ADR-0029): путь из окружения,
+    иначе `data/inventory`. Папка создаётся при первой загрузке фото, а не при
+    старте приложения.
+    """
+    override = os.environ.get("DOCAPP_INVENTORY_DIR")
+    return Path(override) if override else DATA_DIR / "inventory"
+
+
 def git_revision() -> str:
     """Короткий хэш текущего коммита git (для бейджа версии на страницах).
 

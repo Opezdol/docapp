@@ -57,6 +57,7 @@ class TestModuleContract:
             "needs",
             "duty",
             "distribution",
+            "inventory",
         ]
 
     def test_every_module_with_schema_has_version(self):
@@ -98,6 +99,7 @@ class TestModuleContract:
             "wiki": 2,
             "needs": 3,
             "duty": 1,
+            "inventory": 1,
         }
 
     def test_databases_covers_all_schemas(self):
@@ -112,6 +114,7 @@ class TestModuleContract:
             "wiki",
             "needs",
             "duty",
+            "inventory",
         ]
         for _, row_path, schema in rows:
             assert row_path == path

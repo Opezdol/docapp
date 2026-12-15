@@ -66,6 +66,12 @@ NEEDS_MANAGE = "needs.manage"
 #: «Потребности»: правка каталога расходки (ADR-0019).
 NEEDS_CATALOG = "needs.catalog"
 
+#: «Инвентаризация»: картотека аппаратуры, локации, QR, кампании (ADR-0041).
+#: Смотреть и сканировать — медсестра, старшая, заведующий; картотека,
+#: справочники, QR, кампании и документы — старшая и заведующий.
+INVENTORY_VIEW = "inventory.view"
+INVENTORY_MANAGE = "inventory.manage"
+
 #: «Дежурства»: свой отчёт за смену.
 DUTY_VIEW_OWN = "duty.view_own"
 DUTY_EDIT_OWN = "duty.edit_own"
@@ -103,6 +109,7 @@ ALLOWED: dict[str, frozenset[str]] = {
             RECORDS_VIEW_OWN,
             NEEDS_VIEW_OWN,
             NEEDS_EDIT_OWN,
+            INVENTORY_VIEW,
         }
     ),
     HEAD_NURSE: frozenset(
@@ -112,6 +119,8 @@ ALLOWED: dict[str, frozenset[str]] = {
             NEEDS_EDIT_OWN,
             NEEDS_MANAGE,
             NEEDS_CATALOG,
+            INVENTORY_VIEW,
+            INVENTORY_MANAGE,
             # Панель открыта старшей ради вкладки «Препараты» (редактор
             # каталога); сотрудники и разделы остаются только заведующему.
             ADMIN_PANEL,
@@ -135,6 +144,8 @@ ALLOWED: dict[str, frozenset[str]] = {
             NEEDS_CATALOG,
             DUTY_VIEW_ALL,
             DUTY_MANAGE,
+            INVENTORY_VIEW,
+            INVENTORY_MANAGE,
         }
     ),
     EDITOR: frozenset(
@@ -178,6 +189,8 @@ MENU: tuple[MenuItem, ...] = (
     # «Распределение» — раздел заведующего: у него своё разрешение
     # (`distribution.manage`, ADR-0024), права на записи тут ни при чём.
     MenuItem("/distribution", "Распределение", "distribution"),
+    # «Инвентаризация»: аппаратура отделения, QR и кампании (ADR-0041).
+    MenuItem("/inventory", "Инвентаризация", "inventory"),
     # «Панель» (ADR-0030): учётки и выключение разделов. Только заведующий —
     # право `admin.manage` есть у одной роли.
     MenuItem("/admin", "Панель", "admin"),

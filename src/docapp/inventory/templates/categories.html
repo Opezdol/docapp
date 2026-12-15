@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Категории — Инвентаризация — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>Категории аппаратуры</h1>
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+
+  {% if can_manage %}
+  <form method="post" action="/inventory/categories" class="inv-inline-form" autocomplete="off">
+    <input type="text" name="name" value="{{ new_name }}" placeholder="Новая категория" required maxlength="80" aria-label="Название новой категории">
+    <button type="submit" class="btn primary">Добавить</button>
+  </form>
+  {% endif %}
+
+  <ul class="inv-list">
+    {% for cat in categories %}
+    <li class="inv-row inv-row-plain">
+      <div class="inv-row-body">
+        {% if can_manage %}
+        <form method="post" action="/inventory/categories/{{ cat.id }}" class="inv-cat-form">
+          <input type="text" name="name" value="{{ cat.name }}" maxlength="80" required aria-label="Название категории">
+          <button type="submit" class="btn">Сохранить</button>
+        </form>
+        {% else %}
+        <span class="inv-row-title">{{ cat.name }}</span>
+        {% endif %}
+        {% if not cat.active %}<span class="inv-archived">скрыта</span>{% endif %}
+      </div>
+      {% if can_manage %}
+      <form method="post" action="/inventory/categories/{{ cat.id }}/toggle" class="inline">
+        <button type="submit" class="btn">{{ "Вернуть" if not cat.active else "Скрыть" }}</button>
+      </form>
+      {% endif %}
+    </li>
+    {% else %}
+    <li class="empty">Категорий нет.</li>
+    {% endfor %}
+  </ul>
+
+  <div class="inv-actions">
+    <a class="btn" href="/inventory">Назад к обзору</a>
+  </div>
+</div>
+{% endblock %}
