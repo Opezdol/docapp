@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Новый аппарат — регистрация — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card" id="inv-register-page">
+  <h1>Новый аппарат</h1>
+  <p class="hint">Локация: <strong>{{ location.label }}</strong> · <a href="/inventory/register?location={{ location.id }}">сменить</a></p>
+  <p class="hint">Обязательны наименование и категория; инвентарный и заводской номера можно не заполнять. После заполнения отсканируйте QR-метку — она закрепится за этим аппаратом.</p>
+
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+
+  <form method="post" action="/inventory/register/new" class="inv-form" autocomplete="off">
+    <input type="hidden" name="location_id" value="{{ location.id }}">
+    <label class="inv-field">
+      <span>Наименование *</span>
+      <input type="text" name="name" value="{{ values.name }}" required maxlength="400">
+    </label>
+    <label class="inv-field">
+      <span>Категория *</span>
+      <select name="category_id">
+        <option value="">Выберите категорию</option>
+        {% for cat in categories %}
+        <option value="{{ cat.id }}" {% if values.category_id == cat.id|string %}selected{% endif %}>{{ cat.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="inv-field">
+      <span>Или новая категория</span>
+      <input type="text" name="new_category" value="{{ values.new_category }}" maxlength="80" placeholder="Если нет в списке — впишите здесь">
+    </label>
+    <p class="hint">Заполните категорию из списка или впишите новую — обязательно что-то одно.</p>
+    <label class="inv-field">
+      <span>Инвентарный номер</span>
+      <input type="text" name="inv_number" value="{{ values.inv_number }}" maxlength="50">
+    </label>
+    <label class="inv-field">
+      <span>Заводской номер</span>
+      <input type="text" name="serial_number" value="{{ values.serial_number }}" maxlength="100">
+    </label>
+    <label class="inv-field">
+      <span>Модель</span>
+      <input type="text" name="model" value="{{ values.model }}" maxlength="120">
+    </label>
+    <label class="inv-field">
+      <span>Год выпуска</span>
+      <input type="text" inputmode="numeric" name="year" value="{{ values.year }}" maxlength="4">
+    </label>
+    <label class="inv-field">
+      <span>Дата ввода в эксплуатацию</span>
+      <input type="date" name="commissioned_at" value="{{ values.commissioned_at }}">
+    </label>
+    <label class="inv-field">
+      <span>Примечание</span>
+      <textarea name="note" rows="2" maxlength="1000">{{ values.note }}</textarea>
+    </label>
+    <label class="inv-field">
+      <span>Код QR-метки *</span>
+      <input type="text" name="token" value="{{ values.token }}" maxlength="64" placeholder="Отсканируйте метку или введите код" required autocapitalize="characters" autocomplete="off" data-inv-token>
+    </label>
+    <div class="inv-actions">
+      <button type="button" class="btn" data-inv-scan>Сканировать QR</button>
+      <span id="inv-scan-result" class="hint"></span>
+      <button type="submit" class="btn primary">Зарегистрировать</button>
+      <a class="btn" href="/inventory/register?location={{ location.id }}">Отмена</a>
+    </div>
+  </form>
+</div>
+
+<div id="inv-scan-overlay" class="inv-scan-overlay" hidden>
+  <div class="inv-scan-box">
+    <video id="inv-scan-video" muted playsinline></video>
+    <p id="inv-scan-status" class="hint">Наведите камеру на QR-метку</p>
+    <button type="button" class="btn" id="inv-scan-close">Закрыть</button>
+  </div>
+</div>
+
+<script src="/static/lib/jsQR.js?v={{ git_revision }}"></script>
+<script src="/static/inventory.js?v={{ git_revision }}"></script>
+{% endblock %}

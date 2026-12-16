@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Метка QR — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  {% if known %}
+  <h1>Метка ещё не привязана</h1>
+  <p class="hint">Код <code>{{ token }}</code> есть в пуле напечатанных меток, но пока не закреплён за оборудованием.</p>
+  {% if can_manage %}
+  <div class="inv-actions">
+    <a class="btn primary" href="/inventory/register">Открыть регистрацию оборудования</a>
+  </div>
+  {% endif %}
+  {% else %}
+  <h1>Код не найден</h1>
+  <p class="hint">Метки <code>{{ token }}</code> нет среди напечатанных. Проверьте наклейку или обратитесь к старшей сестре.</p>
+  {% endif %}
+  <div class="inv-actions">
+    <a class="btn" href="/inventory">К разделу</a>
+  </div>
+</div>
+{% endblock %}

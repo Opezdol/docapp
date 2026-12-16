@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Регистрация оборудования — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>Регистрация оборудования</h1>
+  <p class="hint">Выберите локацию, найдите аппарат по инвентарному или заводскому номеру. Если в базе его нет — создайте новый и привяжите QR-метку. Одна метка — одно оборудование.</p>
+</div>
+
+<div class="card">
+  <h2>Локация</h2>
+  <form method="get" action="/inventory/register" class="inv-inline-form">
+    <select name="location" aria-label="Локация">
+      <option value="">Выберите локацию</option>
+      {% for loc in locations %}
+      <option value="{{ loc.id }}" {% if location and location.id == loc.id %}selected{% endif %}>{{ loc.label }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn primary">Выбрать</button>
+  </form>
+  {% if location %}
+  <p class="inv-current">Текущая локация: <strong>{{ location.label }}</strong></p>
+  {% else %}
+  <p class="hint">Без выбранной локации поиск не работает.</p>
+  {% endif %}
+
+  <details class="inv-details">
+    <summary>Добавить локацию на месте</summary>
+    <form method="post" action="/inventory/register/locations" class="inv-form" autocomplete="off">
+      <label class="inv-field">
+        <span>Вид</span>
+        <select name="kind">
+          {% for kind in kinds %}
+          <option value="{{ kind }}" {% if kind == "or" %}selected{% endif %}>{{ kind_labels[kind] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="inv-field">
+        <span>Название *</span>
+        <input type="text" name="name" required maxlength="120" placeholder="Урология левая">
+      </label>
+      <label class="inv-field">
+        <span>Номер операционной</span>
+        <input type="text" name="number" maxlength="20" placeholder="49">
+      </label>
+      <label class="inv-field">
+        <span>База (необязательно)</span>
+        <input type="text" name="base" maxlength="60">
+      </label>
+      <div class="inv-actions">
+        <button type="submit" class="btn">Добавить локацию</button>
+      </div>
+    </form>
+  </details>
+</div>
+
+{% if location %}
+<div class="card">
+  <h2>Поиск аппарата</h2>
+  <form method="get" action="/inventory/register" class="inv-form" autocomplete="off">
+    <input type="hidden" name="location" value="{{ location.id }}">
+    <div class="inv-filter-row">
+      <label class="inv-field">
+        <span>Инвентарный номер</span>
+        <input type="text" name="inv" value="{{ inv }}" maxlength="50">
+      </label>
+      <label class="inv-field">
+        <span>Заводской номер</span>
+        <input type="text" name="serial" value="{{ serial }}" maxlength="100">
+      </label>
+    </div>
+    <div class="inv-actions">
+      <button type="submit" class="btn primary">Найти</button>
+      <a class="btn" href="/inventory/register/new?location={{ location.id }}&amp;inv={{ inv|urlencode }}&amp;serial={{ serial|urlencode }}">Создать новый аппарат</a>
+    </div>
+  </form>
+
+  {% if searched %}
+  <p class="hint">Найдено: {{ results|length }}</p>
+  <ul class="inv-list">
+    {% for row in results %}
+    <li class="inv-row inv-row-plain">
+      <div class="inv-row-body">
+        <span class="inv-row-title">
+          <strong>{{ row.item.name }}</strong>
+          {% if row.item.inv_number %}<span class="inv-row-inv">№ {{ row.item.inv_number }}</span>{% endif %}
+        </span>
+        <span class="inv-row-sub">
+          {{ row.category.name if row.category else "—" }}{% if row.item.serial_number %} · зав. {{ row.item.serial_number }}{% endif %} · {{ row.location.label if row.location else "—" }}
+        </span>
+        <span class="inv-row-meta">
+          {% if row.label_token %}<span class="inv-status inv-status-in_use">метка {{ row.label_token }}</span>{% else %}<span class="inv-nolabel">без метки</span>{% endif %}
+        </span>
+      </div>
+      <div class="inv-row-actions">
+        {% if row.label_token %}
+        <a class="btn" href="/inventory/items/{{ row.item.id }}">Уже зарегистрирован</a>
+        {% else %}
+        <a class="btn primary" href="/inventory/register/{{ row.item.id }}?location={{ location.id }}">Привязать метку</a>
+        {% endif %}
+      </div>
+    </li>
+    {% else %}
+    <li class="empty">Ничего не найдено. <a href="/inventory/register/new?location={{ location.id }}&amp;inv={{ inv|urlencode }}&amp;serial={{ serial|urlencode }}">Создать новый аппарат</a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card">
+  <div class="inv-actions">
+    <a class="btn" href="/inventory">Назад к обзору</a>
+    <a class="btn" href="/inventory/items">Картотека</a>
+  </div>
+</div>
+{% endblock %}

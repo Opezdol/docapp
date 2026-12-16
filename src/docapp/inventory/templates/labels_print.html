@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>{{ title }} — docapp</title>
+<style>
+  @page { size: A4; margin: 6mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #111; background: #fff; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    align-items: center;
+    padding: 10px 14px;
+    background: #f4f6fa;
+    border-bottom: 1px solid #d5dbe4;
+    font-size: 14px;
+  }
+  .toolbar .meta { font-size: 13px; color: #555; }
+  .toolbar button {
+    font-size: 14px;
+    padding: 8px 12px;
+    border: none;
+    border-radius: 8px;
+    background: #1565c0;
+    color: #fff;
+    cursor: pointer;
+  }
+  .toolbar a { color: #1565c0; }
+  .sheet { padding: 4mm 8mm; page-break-after: always; }
+  .sheet:last-child { page-break-after: auto; }
+  .sheet-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 8pt;
+    color: #555;
+    margin-bottom: 2mm;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat({{ cols }}, 35mm);
+    grid-auto-rows: 35mm;
+    gap: 2mm;
+  }
+  .qr-label {
+    width: 35mm;
+    height: 35mm;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4mm;
+    border: 0.1mm solid #d0d5dd;
+    overflow: hidden;
+    background: #fff;
+  }
+  .qr-label svg { width: 27mm; height: 27mm; display: block; }
+  .qr-label .code {
+    font: 600 7.5pt/1 "Courier New", monospace;
+    letter-spacing: 0.6px;
+  }
+  @media print {
+    .toolbar { display: none; }
+    .sheet { padding: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <button type="button" onclick="window.print()">Печать</button>
+  <a href="{{ back_url }}">Назад</a>
+  <span class="meta">{{ title }}{% if meta %} · {{ meta }}{% endif %} · листов: {{ pages|length }}</span>
+  <span class="meta">Печать на 100% без масштабирования; наклейка 35×35 мм.</span>
+</div>
+{% for page in pages %}
+<div class="sheet">
+  <div class="sheet-head">
+    <span>{{ title }} · лист {{ loop.index }} из {{ pages|length }}</span>
+    <span>{{ meta }}</span>
+  </div>
+  <div class="grid">
+    {% for sticker in page %}
+    <div class="qr-label">{{ sticker.qr|safe }}<span class="code">{{ sticker.token }}</span></div>
+    {% endfor %}
+  </div>
+</div>
+{% endfor %}
+</body>
+</html>

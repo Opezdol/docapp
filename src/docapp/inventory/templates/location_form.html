@@ -5,7 +5,7 @@
 
 <div class="card">
   <h1>{% if location %}Правка локации{% else %}Новая локация{% endif %}</h1>
-  <p class="hint">Для операционной укажите номер и базу, остальное — если известно. Для склада и внешней локации достаточно названия.</p>
+  <p class="hint">У операционной два имени: название («Урология левая») и номер («49»); база, корпус и этаж — если известны. Для склада и внешней локации достаточно названия.</p>
 
   {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
 
@@ -19,28 +19,24 @@
       </select>
     </label>
     <label class="inv-field">
-      <span>Номер операционной</span>
-      <input type="text" name="number" value="{{ values.number }}" maxlength="20" placeholder="14">
+      <span>Название *</span>
+      <input type="text" name="name" value="{{ values.name }}" maxlength="120" placeholder="Урология левая" required>
     </label>
     <label class="inv-field">
-      <span>База</span>
+      <span>Номер операционной</span>
+      <input type="text" name="number" value="{{ values.number }}" maxlength="20" placeholder="49">
+    </label>
+    <label class="inv-field">
+      <span>База (необязательно)</span>
       <input type="text" name="base" value="{{ values.base }}" maxlength="60" placeholder="Таймырская">
     </label>
     <label class="inv-field">
-      <span>Корпус</span>
+      <span>Корпус (необязательно)</span>
       <input type="text" name="building" value="{{ values.building }}" maxlength="80" placeholder="экстренное крыло">
     </label>
     <label class="inv-field">
-      <span>Этаж</span>
+      <span>Этаж (необязательно)</span>
       <input type="text" name="floor" value="{{ values.floor }}" maxlength="20" placeholder="2">
-    </label>
-    <label class="inv-field">
-      <span>Профиль</span>
-      <input type="text" name="profile" value="{{ values.profile }}" maxlength="120" placeholder="Травма 1">
-    </label>
-    <label class="inv-field">
-      <span>Название (для склада и внешней локации) *</span>
-      <input type="text" name="name" value="{{ values.name }}" maxlength="120">
     </label>
     <div class="inv-actions">
       <button type="submit" class="btn primary">Сохранить</button>

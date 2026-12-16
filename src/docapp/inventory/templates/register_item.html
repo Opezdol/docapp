@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block title %}Привязать метку — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card" id="inv-register-page">
+  <h1>Привязать метку</h1>
+  <p class="hint"><a href="/inventory/register{% if location %}?location={{ location.id }}{% endif %}">← к поиску</a></p>
+
+  <dl class="kv">
+    <dt>Наименование</dt>
+    <dd>{{ item.name }}</dd>
+    <dt>Инвентарный номер</dt>
+    <dd>{{ item.inv_number or "—" }}</dd>
+    <dt>Заводской номер</dt>
+    <dd>{{ item.serial_number or "—" }}</dd>
+    <dt>Категория</dt>
+    <dd>{{ category.name if category else "—" }}</dd>
+    <dt>Сейчас числится</dt>
+    <dd>{{ item_location.label if item_location else "—" }}</dd>
+  </dl>
+
+  {% if label %}
+  <div class="flash">Аппарат уже зарегистрирован: метка <code>{{ label.token }}</code>.</div>
+  <div class="inv-actions">
+    <a class="btn primary" href="/inventory/items/{{ item.id }}">Открыть карточку</a>
+  </div>
+  {% else %}
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+  <form method="post" action="/inventory/register/{{ item.id }}/bind" class="inv-form" autocomplete="off">
+    <label class="inv-field">
+      <span>Локация *</span>
+      <select name="location_id" required>
+        <option value="">Выберите локацию</option>
+        {% for loc in locations %}
+        <option value="{{ loc.id }}" {% if location and location.id == loc.id %}selected{% endif %}>{{ loc.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="inv-field">
+      <span>Код QR-метки *</span>
+      <input type="text" name="token" value="{{ token }}" maxlength="64" placeholder="Отсканируйте метку или введите код" required autocapitalize="characters" autocomplete="off" data-inv-token>
+    </label>
+    <div class="inv-actions">
+      <button type="button" class="btn" data-inv-scan>Сканировать QR</button>
+      <span id="inv-scan-result" class="hint"></span>
+      <button type="submit" class="btn primary">Привязать метку</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+
+<div id="inv-scan-overlay" class="inv-scan-overlay" hidden>
+  <div class="inv-scan-box">
+    <video id="inv-scan-video" muted playsinline></video>
+    <p id="inv-scan-status" class="hint">Наведите камеру на QR-метку</p>
+    <button type="button" class="btn" id="inv-scan-close">Закрыть</button>
+  </div>
+</div>
+
+<script src="/static/lib/jsQR.js?v={{ git_revision }}"></script>
+<script src="/static/inventory.js?v={{ git_revision }}"></script>
+{% endblock %}

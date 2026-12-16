@@ -20,7 +20,7 @@
         </span>
         <span class="inv-row-sub">
           {{ kind_labels[loc.kind] }}{% if loc.kind == "or" %}
-          · база {{ loc.base }} · №{{ loc.number }}{% if loc.building %} · {{ loc.building }}{% endif %}{% if loc.floor %} · {{ loc.floor }} этаж{% endif %}{% if loc.profile %} · {{ loc.profile }}{% endif %}
+          · №{{ loc.number }}{% if loc.base %} · {{ loc.base }}{% endif %}{% if loc.building %} · {{ loc.building }}{% endif %}{% if loc.floor %} · {{ loc.floor }} этаж{% endif %}
           {% endif %}
         </span>
       </div>

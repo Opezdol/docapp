@@ -99,7 +99,7 @@ class TestModuleContract:
             "wiki": 2,
             "needs": 3,
             "duty": 1,
-            "inventory": 1,
+            "inventory": 2,
         }
 
     def test_databases_covers_all_schemas(self):

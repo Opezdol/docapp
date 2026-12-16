@@ -27,6 +27,11 @@
         <option value="{{ st }}" {% if status_filter == st %}selected{% endif %}>{{ status_labels[st] }}</option>
         {% endfor %}
       </select>
+      <select name="label" aria-label="QR-метка">
+        <option value="">Любая метка</option>
+        <option value="bound" {% if label_filter == "bound" %}selected{% endif %}>С меткой</option>
+        <option value="missing" {% if label_filter == "missing" %}selected{% endif %}>Без метки</option>
+      </select>
     </div>
     <div class="inv-actions">
       <button type="submit" class="btn primary">Найти</button>
@@ -51,6 +56,7 @@
         <span class="inv-row-meta">
           <span class="inv-row-loc">{{ row.location.label if row.location else "—" }}</span>
           <span class="inv-status inv-status-{{ row.item.status }}">{{ status_labels[row.item.status] }}</span>
+          {% if not row.label_token %}<span class="inv-nolabel">без метки</span>{% endif %}
         </span>
       </a>
     </li>

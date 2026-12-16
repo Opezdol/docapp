@@ -31,6 +31,16 @@ def signatures_dir() -> Path:
     return Path(override) if override else DATA_DIR / "signatures"
 
 
+def public_url() -> str:
+    """Внешний адрес приложения для QR-ссылок на карточки (ADR-0042).
+
+    За обратным прокси `request.base_url` может быть локальным, поэтому адрес
+    в QR задаётся явно: `DOCAPP_PUBLIC_URL=https://phhmn.ru`. Пусто — берётся
+    адрес запроса (удобно в разработке и тестах).
+    """
+    return os.environ.get("DOCAPP_PUBLIC_URL", "").rstrip("/")
+
+
 def inventory_dir() -> Path:
     """Папка фото актов «Инвентаризации» (ADR-0041).
 

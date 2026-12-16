@@ -22,7 +22,7 @@
 
 .inv-filter { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
 
-.inv-filter-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.inv-filter-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 
 .inv-inline-form { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
 .inv-inline-form input { flex: 1; }
@@ -39,7 +39,7 @@
 }
 .inv-card-head h1 { margin-bottom: 4px; }
 
-.inv-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.inv-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; }
 .inv-stat {
   display: flex;
   flex-direction: column;
@@ -142,7 +142,58 @@
 
 @media (max-width: 480px) {
   .inv-filter-row { grid-template-columns: 1fr; }
-  .inv-stats { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .inv-stats { grid-template-columns: repeat(2, 1fr); gap: 6px; }
   .inv-stat { padding: 8px; }
   .inv-stat-value { font-size: 1.2rem; }
 }
+
+
+.inv-nolabel {
+  display: inline-block;
+  font-size: 0.8rem;
+  color: #8a5a00;
+  border: 1px solid #f0d58a;
+  background: #fff8e1;
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.inv-current { margin: 8px 0 0; font-size: 0.95rem; }
+
+.inv-details { margin-top: 10px; }
+.inv-details summary { cursor: pointer; color: #1565c0; font-size: 0.95rem; margin: 6px 0; }
+
+.inv-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; margin: 8px 0 12px; }
+.inv-table th, .inv-table td { padding: 6px 4px; border-bottom: 1px solid #eef1f5; text-align: left; }
+.inv-table th { color: #666; font-weight: 500; }
+
+.inv-scan-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.inv-scan-overlay[hidden] { display: none; }
+.inv-scan-box {
+  background: #fff;
+  border-radius: 12px;
+  padding: 12px;
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+}
+.inv-scan-box video {
+  width: 100%;
+  max-height: 62vh;
+  border-radius: 8px;
+  background: #000;
+}
+.inv-scan-box .hint { text-align: center; margin: 0; }

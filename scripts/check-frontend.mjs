@@ -519,7 +519,11 @@ check("помощники вызываются там, где объявлены
   const block = core.match(/window\.dc\s*=\s*\{([\s\S]*?)\n\s*\};/);
   const inLibrary = new Set(block ? [...block[1].matchAll(/([A-Za-z_$][\w$]*)\s*:/g)].map((m) => m[1]) : []);
 
-  const pieces = walkFiles(STATIC, ".js").map((path) => [path, codeOnly(read(path))]);
+  const pieces = walkFiles(STATIC, ".js")
+    // Сторонние библиотеки (lib/jsQR.js — UMD с define()) не проверяем на
+    // «вызовы помощников»: это не наш код; core.js остаётся.
+    .filter((path) => !path.includes("/lib/") || path.endsWith("/lib/core.js"))
+    .map((path) => [path, codeOnly(read(path))]);
   for (const path of walkFiles(SOURCE, ".html")) {
     const html = read(path);
     for (const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)) {

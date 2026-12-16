@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Импорт из Excel — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>Импорт картотеки из Excel</h1>
+  <p class="hint">Берём лист «Картотека», по умолчанию — только строки «мед. Оборуд»; мебель, оргтехнику и «Забаланс» не трогаем. Категории проставляются автоматически по наименованию; дубли по инвентарному номеру пропускаются.</p>
+
+  {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
+
+  {% if result %}
+  <div class="flash">
+    Импорт завершён: «{{ result.scope }}» — заведено {{ result.imported }}, пропущено (уже были) {{ result.skipped }}{% if result.errors %}, ошибок {{ result.errors|length }}{% endif %}.
+    Новая техника числится за локацией «{{ result.location }}».
+  </div>
+  {% if result.errors %}
+  <ul class="inv-list">
+    {% for error in result.errors %}
+    <li class="inv-row inv-row-plain">{{ error }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <div class="inv-actions">
+    <a class="btn primary" href="/inventory/items">Открыть картотеку</a>
+    <a class="btn" href="/inventory/items?label=missing">Без метки</a>
+    <a class="btn" href="/inventory/import">Загрузить ещё файл</a>
+  </div>
+  {% endif %}
+
+  {% if preview %}
+  <h2>Проверка файла: {{ preview.filename }}</h2>
+  <p class="hint">Лист «{{ preview.summary.sheet }}» · всего строк: {{ preview.summary.total }} · выбрано «{{ preview.scope }}»: {{ preview.summary.selected }}.</p>
+
+  <table class="inv-table">
+    <thead><tr><th>Аналитика 4</th><th>Строк</th></tr></thead>
+    <tbody>
+      {% for name, count in preview.summary.analytics %}
+      <tr><td>{{ name }}</td><td>{{ count }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Категории для «{{ preview.scope }}»</h3>
+  <table class="inv-table">
+    <thead><tr><th>Категория</th><th>Позиций</th></tr></thead>
+    <tbody>
+      {% for name, count in preview.summary.categories %}
+      <tr><td>{{ name }}</td><td>{{ count }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="hint">
+    Без инвентарного номера: {{ preview.summary.no_inv }} · без заводского: {{ preview.summary.no_serial }} ·
+    даты поступления: {{ preview.summary.date_from }} — {{ preview.summary.date_to }}.
+  </p>
+
+  <form method="post" action="/inventory/import/commit" class="inv-form">
+    <input type="hidden" name="file_id" value="{{ preview.file_id }}">
+    <label class="inv-field">
+      <span>Какую аналитику импортировать</span>
+      <select name="scope">
+        {% for scope in preview.scopes %}
+        <option value="{{ scope }}" {% if scope == preview.scope %}selected{% endif %}>{{ scope }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div class="inv-actions">
+      <button type="submit" class="btn primary">Импортировать выбранное</button>
+      <a class="btn" href="/inventory/import">Отмена</a>
+    </div>
+  </form>
+  {% elif not result %}
+  <form method="post" action="/inventory/import/preview" enctype="multipart/form-data" class="inv-form">
+    <label class="inv-field">
+      <span>Файл Excel (.xls или .xlsx) *</span>
+      <input type="file" name="file" accept=".xls,.xlsx,.xlsm" required>
+    </label>
+    <div class="inv-actions">
+      <button type="submit" class="btn primary">Проверить файл</button>
+    </div>
+  </form>
+  {% endif %}
+
+  <div class="inv-actions">
+    <a class="btn" href="/inventory">Назад к обзору</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}QR-метки — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/inventory.css?v={{ git_revision }}">
+
+<div class="card">
+  <h1>QR-метки</h1>
+  <p class="hint">Метки печатаются заранее и свободны до привязки на обходе. На листе каждая метка — двумя одинаковыми копиями (35×35 мм, под скотч). Один код — одно оборудование; копии нужны, чтобы наклеить с двух сторон.</p>
+  <div class="inv-stats">
+    <span class="inv-stat">
+      <span class="inv-stat-value">{{ stats.free }}</span>
+      <span class="inv-stat-label">свободных меток</span>
+    </span>
+    <span class="inv-stat">
+      <span class="inv-stat-value">{{ stats.bound }}</span>
+      <span class="inv-stat-label">привязано</span>
+    </span>
+    <span class="inv-stat">
+      <span class="inv-stat-value">{{ stats.total }}</span>
+      <span class="inv-stat-label">всего напечатано</span>
+    </span>
+  </div>
+</div>
+
+<div class="card">
+  <h2>Напечатать новую партию</h2>
+  <form method="post" action="/inventory/labels/batches" class="inv-form" autocomplete="off">
+    <div class="inv-filter-row">
+      <label class="inv-field">
+        <span>Сколько новых меток *</span>
+        <input type="text" inputmode="numeric" name="count" value="{{ default_count }}" required maxlength="4">
+      </label>
+      <label class="inv-field">
+        <span>Копий на метку</span>
+        <select name="copies">
+          {% for copies in copies_options %}
+          <option value="{{ copies }}" {% if copies == default_copies %}selected{% endif %}>{{ copies }} шт{% if copies == default_copies %} (по умолчанию){% endif %}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <p class="hint">За раз — до {{ max_labels }} меток. Лист A4 при двух копиях: 4×7 = 28 наклеек, это 14 меток; при одной копии — 5×7 = 35; при трёх — 3×7 = 21.</p>
+    <div class="inv-actions">
+      <button type="submit" class="btn primary">Создать и открыть лист печати</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2>Партии печати</h2>
+  <ul class="inv-list">
+    {% for row in batch_rows %}
+    <li class="inv-row inv-row-plain">
+      <div class="inv-row-body">
+        <span class="inv-row-title">
+          <strong>Партия №{{ row.batch.id }}</strong> · {{ row.batch.created_at[:16] | replace("T", " ") }}
+        </span>
+        <span class="inv-row-sub">меток: {{ row.labels }} · копий: {{ row.batch.copies }} · привязано: {{ row.bound }}</span>
+      </div>
+      <div class="inv-row-actions">
+        <a class="btn" href="/inventory/labels/batches/{{ row.batch.id }}">Печать листа</a>
+      </div>
+    </li>
+    {% else %}
+    <li class="empty">Партий ещё нет.</li>
+    {% endfor %}
+  </ul>
+  <div class="inv-actions">
+    <a class="btn" href="/inventory">Назад к обзору</a>
+    <a class="btn" href="/inventory/register">Регистрация оборудования</a>
+  </div>
+</div>
+{% endblock %}

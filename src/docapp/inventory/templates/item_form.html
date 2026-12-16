@@ -8,23 +8,23 @@
   {% if item %}
   <p class="hint">Инв. номер {{ item.inv_number }} · <a href="/inventory/items/{{ item.id }}">вернуться к карточке</a></p>
   {% else %}
-  <p class="hint">После сохранения аппарату присваивается внутренний код для QR-наклейки.</p>
+  <p class="hint">Обязательны наименование и категория; инвентарный и заводской номера можно не заполнять. QR-метка привязывается на обходе.</p>
   {% endif %}
 
   {% if error %}<div class="flash error">{{ error }}</div>{% endif %}
 
   <form method="post" action="{% if item %}/inventory/items/{{ item.id }}/edit{% else %}/inventory/items{% endif %}" class="inv-form" autocomplete="off">
     <label class="inv-field">
-      <span>Инв. номер *</span>
-      <input type="text" name="inv_number" value="{{ values.inv_number }}" required maxlength="50">
+      <span>Инв. номер</span>
+      <input type="text" name="inv_number" value="{{ values.inv_number }}" maxlength="50">
     </label>
     <label class="inv-field">
-      <span>Заводской номер *</span>
-      <input type="text" name="serial_number" value="{{ values.serial_number }}" required maxlength="100">
+      <span>Заводской номер</span>
+      <input type="text" name="serial_number" value="{{ values.serial_number }}" maxlength="100">
     </label>
     <label class="inv-field">
       <span>Наименование *</span>
-      <input type="text" name="name" value="{{ values.name }}" required maxlength="200">
+      <input type="text" name="name" value="{{ values.name }}" required maxlength="400">
     </label>
     <label class="inv-field">
       <span>Категория *</span>

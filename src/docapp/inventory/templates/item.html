@@ -13,7 +13,12 @@
     <dt>Инв. номер</dt>
     <dd>{{ item.inv_number }}</dd>
     <dt>Заводской номер</dt>
-    <dd>{{ item.serial_number }}</dd>
+    <dd>{{ item.serial_number or "—" }}</dd>
+    <dt>QR-метка</dt>
+    <dd>
+      {% if label %}<code>{{ label.token }}</code>{% if label_bound_at %} · привязана {{ label_bound_at }}{% if label_bound_by %} · {{ label_bound_by }}{% endif %}{% endif %}
+      {% else %}<span class="inv-nolabel">не привязана</span>{% endif %}
+    </dd>
     <dt>Категория</dt>
     <dd>{{ category.name if category else "—" }}</dd>
     <dt>Модель</dt>
@@ -30,6 +35,16 @@
 
   <div class="inv-actions">
     {% if can_manage %}<a class="btn primary" href="/inventory/items/{{ item.id }}/edit">Изменить</a>{% endif %}
+    {% if can_manage %}
+      {% if label %}
+      <a class="btn" href="/inventory/items/{{ item.id }}/label">Печать метки</a>
+      <form method="post" action="/inventory/items/{{ item.id }}/unbind-label" class="inline">
+        <button type="submit" class="btn" onclick="return confirm('Отвязать метку {{ label.token }}?')">Отвязать метку</button>
+      </form>
+      {% else %}
+      <a class="btn" href="/inventory/register/{{ item.id }}">Привязать метку</a>
+      {% endif %}
+    {% endif %}
     <a class="btn" href="/inventory/items">К картотеке</a>
   </div>
   <p class="hint">Заведён: {{ created_at }} · {{ created_by_name }} · Изменён: {{ updated_at }}</p>

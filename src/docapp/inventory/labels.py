@@ -62,6 +62,8 @@ EVENT_EDITED = "edited"
 EVENT_MOVED = "moved"
 EVENT_STATUS = "status"
 EVENT_SCAN = "scan"
+EVENT_LABEL_BOUND = "label_bound"
+EVENT_LABEL_UNBOUND = "label_unbound"
 
 EVENT_LABELS: dict[str, str] = {
     EVENT_CREATED: "Аппарат заведён",
@@ -69,4 +71,6 @@ EVENT_LABELS: dict[str, str] = {
     EVENT_MOVED: "Перемещён",
     EVENT_STATUS: "Статус изменён",
     EVENT_SCAN: "Отсканирован",
+    EVENT_LABEL_BOUND: "Метка привязана",
+    EVENT_LABEL_UNBOUND: "Метка отвязана",
 }
