@@ -1,0 +1,25 @@
+<div id="inv-scan-overlay" class="inv-scan-overlay" hidden>
+  <div class="inv-scan-box">
+    <div id="inv-scan-stage">
+      <video id="inv-scan-video" muted playsinline></video>
+      <p id="inv-scan-status" class="hint">Наведите камеру на QR-метку</p>
+      <details class="inv-scan-manual">
+        <summary>Ввести код с наклейки</summary>
+        <div class="inv-scan-manual-row">
+          <input type="text" id="inv-manual-token" maxlength="64" autocapitalize="characters" autocomplete="off" placeholder="8 знаков">
+          <button type="button" class="btn" id="inv-manual-ok">ОК</button>
+        </div>
+      </details>
+    </div>
+    <div id="inv-scan-confirm-stage" hidden>
+      <p class="inv-scan-found-title">Найдена метка</p>
+      <div id="inv-scan-token" class="inv-scan-token"></div>
+      <p id="inv-scan-target" class="inv-scan-target"></p>
+      <div class="inv-scan-actions">
+        <button type="submit" class="btn primary" id="inv-scan-confirm" form="{{ scan_form }}">{{ scan_confirm }}</button>
+        <button type="button" class="btn" id="inv-scan-retry">Сканировать ещё раз</button>
+      </div>
+    </div>
+    <button type="button" class="btn inv-scan-close" id="inv-scan-close">Закрыть</button>
+  </div>
+</div>

@@ -312,6 +312,16 @@ check("analytics стартует по своей форме", () => {
   const calls = runPageFile(join(STATIC, "needs-analytics.js"), ids);
   return calls.includes("/needs/api/catalog") ? null : "каталог не запрошен: " + JSON.stringify(calls);
 });
+check("inventory.js молча выходит на чужой странице", () => {
+  runPageFile(join(STATIC, "inventory.js"), []);
+});
+check("inventory.js стартует на странице регистрации", () => {
+  runPageFile(join(STATIC, "inventory.js"),
+              ["inv-register-search", "inv-register-results", "inv-register-count", "inv-register-create"]);
+});
+check("inventory.js стартует на форме привязки метки", () => {
+  runPageFile(join(STATIC, "inventory.js"), ["inv-bind-form", "inv-register-page", "inv-scan-overlay"]);
+});
 check("на странице заявок уживаются оба сценария", () => {
   const ids = ["needs-app", "needs-banner", "needs-board", "needs-points", "analytics-form",
                "analytics-banner", "analytics-from", "analytics-to", "analytics-base",

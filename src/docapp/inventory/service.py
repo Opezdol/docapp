@@ -365,6 +365,22 @@ class InventoryService:
             result.append(item)
         return result
 
+    def find_items_any(self, query: str = "") -> list[Item]:
+        """Поиск для регистрации одним полем: совпадение в инв. или заводском.
+
+        По вхождению без учёта регистра, возвращаются все совпадения.
+        Пустой запрос — пустой список.
+        """
+        needle = (query or "").strip().casefold()
+        if not needle:
+            return []
+        return [
+            item
+            for item in self._store.list_items()
+            if needle in item.inv_number.casefold()
+            or needle in item.serial_number.casefold()
+        ]
+
     def get_item(self, item_id: int) -> Item | None:
         """Аппарат по id или None."""
         return self._store.get_item(item_id)

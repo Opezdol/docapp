@@ -197,3 +197,82 @@
   background: #000;
 }
 .inv-scan-box .hint { text-align: center; margin: 0; }
+
+/* ── регистрация на обходе: локации, живой поиск, подтверждение метки ── */
+.inv-loc-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.inv-loc-link {
+  display: block;
+  padding: 12px 14px;
+  border: 1px solid #d5dbe4;
+  border-radius: 10px;
+  text-decoration: none;
+  color: inherit;
+  background: #fff;
+  font-size: 0.98rem;
+}
+.inv-loc-link:active { background: #f0f6fc; }
+.inv-loc-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.inv-loc-caption { display: block; font-size: 0.78rem; color: #777; }
+.inv-loc-strip strong { font-size: 1.05rem; }
+.inv-loc-card { padding-bottom: 10px; }
+.inv-back { margin: 0 0 8px; }
+.inv-kv-compact { margin: 0 0 12px; }
+.inv-big-btn {
+  width: 100%;
+  padding: 14px 18px;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.inv-search-field input { font-size: 1.1rem; padding: 14px 12px; }
+.inv-count-line { margin: 10px 0 2px; min-height: 1.2em; }
+.inv-manual { margin-top: 4px; }
+.inv-manual summary { font-size: 0.9rem; }
+#inv-scan-stage,
+#inv-scan-confirm-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#inv-scan-stage[hidden],
+#inv-scan-confirm-stage[hidden] { display: none; }
+.inv-scan-found-title { margin: 4px 0 0; font-weight: 600; text-align: center; }
+.inv-scan-token {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 1.9rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  padding: 10px 8px;
+  border: 1px dashed #b8c2d0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.inv-scan-target {
+  margin: 0;
+  text-align: center;
+  color: #444;
+  font-size: 0.95rem;
+  word-break: break-word;
+}
+.inv-scan-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.inv-scan-manual { margin-top: 2px; }
+.inv-scan-manual summary { color: #1565c0; cursor: pointer; font-size: 0.9rem; text-align: center; }
+.inv-scan-manual-row { display: flex; gap: 8px; margin-top: 8px; }
+.inv-scan-manual-row input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  text-transform: uppercase;
+}
+.inv-scan-close { align-self: center; }

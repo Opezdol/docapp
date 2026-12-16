@@ -566,13 +566,22 @@ class TestRegistration:
         page = client.get("/inventory/register")
         assert page.status_code == 200
         assert "Регистрация оборудования" in page.text
-        assert "Без выбранной локации поиск не работает" in page.text
+        assert "Без выбранной локации" not in page.text
+        assert "Выбрать" not in page.text  # выбор локации — клик по ссылке
+        assert 'class="inv-loc-link"' in page.text
         assert "Склад" in page.text
+        assert "inv-register-search" not in page.text
         room_id = _add_room(client, "Урология левая", "49")
         page = client.get("/inventory/register", params={"location": room_id})
         assert page.status_code == 200
-        assert "Текущая локация" in page.text
         assert "Урология левая · №49" in page.text
+        assert 'href="/inventory/register"' in page.text  # «Сменить»
+        assert 'id="inv-register-search"' in page.text
+        assert 'name="q"' in page.text
+        assert 'name="inv"' not in page.text and 'name="serial"' not in page.text
+        assert 'action="/inventory/register/search"' not in page.text
+        assert "Найти</button>" in page.text  # только noscript-фолбэк
+        assert '<noscript>' in page.text
         # Дубль — flash и возврат.
         r = client.post(
             "/inventory/register/locations",
@@ -586,12 +595,14 @@ class TestRegistration:
         _login(client, "elena", "elena_pass")
         room_id = _add_room(client)
         item_id = _create_item(client, inv_number="710124-6777", serial_number="ASSK-0024")
-        page = client.get("/inventory/register", params={"location": room_id, "inv": "6777"})
+        page = client.get("/inventory/register", params={"location": room_id, "q": "6777"})
         assert page.status_code == 200
         assert "Найдено: 1" in page.text
         assert f"/inventory/register/{item_id}?location={room_id}" in page.text
         assert "без метки" in page.text
-        page = client.get("/inventory/register", params={"location": room_id, "inv": "нет такого"})
+        assert 'id="inv-register-results"' in page.text
+        assert 'id="inv-register-create"' in page.text
+        page = client.get("/inventory/register", params={"location": room_id, "q": "нет такого"})
         assert "Найдено: 0" in page.text
         assert "Ничего не найдено" in page.text
         assert "Создать новый аппарат" in page.text
@@ -601,9 +612,62 @@ class TestRegistration:
         room_id = _add_room(client)
         _create_item(client, inv_number="A-1", serial_number="271")
         _create_item(client, inv_number="A-2", serial_number="271")
-        page = client.get("/inventory/register", params={"location": room_id, "serial": "271"})
-        assert "Найдено: 2" in page.text
-        assert "A-1" in page.text and "A-2" in page.text
+        # Новое объединённое поле и старая ссылка с serial= — оба находят.
+        for params in ({"location": room_id, "q": "271"},
+                       {"location": room_id, "serial": "271"}):
+            page = client.get("/inventory/register", params=params)
+            assert "Найдено: 2" in page.text
+            assert "A-1" in page.text and "A-2" in page.text
+
+    def test_search_json_requires_manage(self, client):
+        r = client.get("/inventory/register/search", params={"location": 1, "q": "1"})
+        assert r.status_code == 401
+        _login(client, "anna", "anna_pass")
+        r = client.get("/inventory/register/search", params={"location": 1, "q": "1"})
+        assert r.status_code == 403
+
+    def test_search_json_matches_inv_and_serial(self, client):
+        _login(client, "elena", "elena_pass")
+        room_id = _add_room(client)
+        first = _create_item(client, inv_number="710124-6777", serial_number="ASSK-0024",
+                             name="Первый аппарат")
+        second = _create_item(client, inv_number="A-1", serial_number="271")
+        _create_item(client, inv_number="A-2", serial_number="271")
+
+        r = client.get("/inventory/register/search", params={"location": room_id, "q": "6777"})
+        assert r.status_code == 200
+        data = r.json()
+        assert data["count"] == 1
+        row = data["results"][0]
+        assert row["name"] == "Первый аппарат"
+        assert row["inv_number"] == "710124-6777"
+        assert row["has_label"] is False
+        assert row["bind_url"] == f"/inventory/register/{first}?location={room_id}"
+        assert row["card_url"] == f"/inventory/items/{first}"
+        assert f"/inventory/register/new?location={room_id}&inv=6777" in data["create_url"]
+
+        r = client.get("/inventory/register/search", params={"location": room_id, "q": "271"})
+        data = r.json()
+        assert data["count"] == 2
+        assert sorted(row["serial_number"] for row in data["results"]) == ["271", "271"]
+
+        r = client.get("/inventory/register/search", params={"location": room_id, "q": "assk"})
+        assert r.json()["count"] == 1
+
+        r = client.get("/inventory/register/search", params={"location": room_id, "q": ""})
+        assert r.status_code == 200 and r.json()["count"] == 0
+
+        r = client.get("/inventory/register/search", params={"location": 9999, "q": "271"})
+        assert r.status_code == 400
+
+        # После привязки метки в выдаче — «есть метка» и код.
+        _, tokens = _make_batch(client, count=1, copies=2)
+        _service(client).bind_label(3, first, tokens[0], int(_defaults(client)["location_id"]))
+        r = client.get("/inventory/register/search", params={"location": room_id, "q": "6777"})
+        row = r.json()["results"][0]
+        assert row["has_label"] is True and row["label_token"] == tokens[0]
+        assert row["card_url"] == f"/inventory/items/{first}"
+        assert second != first
 
     def test_bind_label_to_existing_item(self, client):
         _login(client, "elena", "elena_pass")
@@ -614,6 +678,13 @@ class TestRegistration:
         assert page.status_code == 200
         assert "Привязать метку" in page.text
         assert "ASSK-0024" in page.text
+        assert "data-inv-scan-start" in page.text
+        assert 'id="inv-bind-form"' in page.text
+        assert 'id="inv-scan-overlay"' in page.text
+        assert 'id="inv-scan-confirm-stage"' in page.text
+        assert 'form="inv-bind-form"' in page.text
+        assert "<select name=\"location_id\"" not in page.text
+        assert f'name="location_id" value="{room_id}"' in page.text
         r = client.post(
             f"/inventory/register/{item_id}/bind",
             data={"location_id": str(room_id), "token": tokens[0]},
@@ -663,7 +734,7 @@ class TestRegistration:
             data={"location_id": "9999", "token": tokens[0]},
         )
         assert r.status_code == 400
-        assert "Выберите локацию" in r.text
+        assert "Локация не найдена" in r.text
         assert _service(client).item_label(item_id) is None
 
     def test_register_new_item_with_new_category(self, client):
@@ -676,7 +747,10 @@ class TestRegistration:
         )
         assert form.status_code == 200
         assert 'value="NEW-1"' in form.text and 'value="SN-9"' in form.text
-        assert "Сканировать QR" in form.text
+        assert 'id="inv-new-form"' in form.text
+        assert "data-inv-scan-start" in form.text
+        assert 'id="inv-scan-overlay"' in form.text
+        assert 'form="inv-new-form"' in form.text
         r = client.post(
             "/inventory/register/new",
             data={
@@ -854,3 +928,27 @@ class TestOverview:
         assert "Добавить аппарат" in page.text
         assert "В работе" in page.text
         assert "без метки" in page.text
+        assert "свободных меток" in page.text and "операционных" in page.text
+
+    def test_overview_has_two_main_buttons_and_reference_links(self, client):
+        _login(client, "elena", "elena_pass")
+        page = client.get("/inventory")
+        assert "Аппаратура отделения" not in page.text  # пояснение убрано
+        main, reference = page.text.split("Справочник", 1)
+        assert main.count("Регистрация оборудования") == 1
+        assert main.count("Добавить аппарат") == 1
+        assert 'href="/inventory/labels"' not in main
+        assert 'href="/inventory/import"' not in main
+        for href in ("/inventory/items", "/inventory/labels", "/inventory/import",
+                     "/inventory/locations", "/inventory/categories"):
+            assert f'href="{href}"' in reference, href
+
+    def test_nurse_overview_has_cartoteka_in_reference(self, client):
+        _login(client, "anna", "anna_pass")
+        page = client.get("/inventory")
+        assert "Регистрация оборудования" not in page.text
+        assert "Добавить аппарат" not in page.text
+        reference = page.text.split("Справочник", 1)[1]
+        assert 'href="/inventory/items"' in reference
+        assert 'href="/inventory/labels"' not in reference
+        assert 'href="/inventory/import"' not in reference

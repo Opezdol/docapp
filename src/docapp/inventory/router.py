@@ -15,10 +15,11 @@ import re
 import uuid
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import segno
 from fastapi import APIRouter, File, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from docapp.config import inventory_dir, public_url
 from docapp.core import access, web
@@ -638,32 +639,45 @@ def _active_location(service, value: str | None):
     return location
 
 
+def _registration_results(request: Request, location, items) -> list[dict]:
+    """Строки результата поиска для страницы регистрации и JSON-поиска."""
+    service = _service(request)
+    locations, categories = _catalog(request)
+    label_map = service.label_map()
+    return [
+        {
+            "item": item,
+            "category": categories.get(item.category_id) if item.category_id else None,
+            "location": locations.get(item.location_id),
+            "label_token": label_map[item.id].token if item.id in label_map else "",
+        }
+        for item in items
+    ]
+
+
 @router.get("/register", response_class=HTMLResponse)
 def register_page(request: Request):
-    """Регистрация оборудования: выбор локации, поиск по номерам."""
+    """Регистрация оборудования: выбор локации и поиск одним полем."""
     user = _page_user(request, access.INVENTORY_MANAGE)
     if user is None:
         return RedirectResponse("/login", status_code=303)
     service = _service(request)
     params = request.query_params
     location = _active_location(service, params.get("location"))
+    q = params.get("q", "")
     inv = params.get("inv", "")
     serial = params.get("serial", "")
+    # Старые ссылки с inv/serial ещё работают; новое поле одно — q.
+    query = q if q.strip() else (inv or serial)
     results = []
     searched = False
-    if location is not None and (inv.strip() or serial.strip()):
+    if location is not None and query.strip():
         searched = True
-        locations, categories = _catalog(request)
-        label_map = service.label_map()
-        results = [
-            {
-                "item": item,
-                "category": categories.get(item.category_id) if item.category_id else None,
-                "location": locations.get(item.location_id),
-                "label_token": label_map[item.id].token if item.id in label_map else "",
-            }
-            for item in service.find_items(inv=inv, serial=serial)
-        ]
+        if q.strip():
+            items = service.find_items_any(q)
+        else:
+            items = service.find_items(inv=inv, serial=serial)
+        results = _registration_results(request, location, items)
     return _render(
         request,
         user,
@@ -671,13 +685,58 @@ def register_page(request: Request):
         {
             "locations": service.list_locations(),
             "location": location,
-            "inv": inv,
-            "serial": serial,
+            "q": query,
             "searched": searched,
             "results": results,
             "kinds": labels.LOCATION_KINDS,
             "kind_labels": labels.LOCATION_KIND_LABELS,
         },
+    )
+
+
+@router.get("/register/search")
+def register_search(request: Request):
+    """Живой поиск по номеру для страницы регистрации (JSON)."""
+    user = access.current_user(request)
+    if user is None:
+        return JSONResponse({"error": "Требуется вход"}, status_code=401)
+    if not access.has(user.role, access.INVENTORY_MANAGE):
+        return JSONResponse({"error": "Нет доступа"}, status_code=403)
+    service = _service(request)
+    params = request.query_params
+    location = _active_location(service, params.get("location"))
+    if location is None:
+        return JSONResponse({"error": "Локация не найдена"}, status_code=400)
+    q = params.get("q", "")
+    rows = _registration_results(request, location, service.find_items_any(q))
+    results = []
+    for row in rows:
+        item = row["item"]
+        token = row["label_token"]
+        results.append(
+            {
+                "id": item.id,
+                "name": item.name,
+                "inv_number": item.inv_number,
+                "serial_number": item.serial_number,
+                "category": row["category"].name if row["category"] else "",
+                "location": row["location"].label if row["location"] else "",
+                "has_label": bool(token),
+                "label_token": token,
+                "bind_url": f"/inventory/register/{item.id}?location={location.id}",
+                "card_url": f"/inventory/items/{item.id}",
+            }
+        )
+    return JSONResponse(
+        {
+            "count": len(results),
+            "query": q,
+            "results": results,
+            "create_url": (
+                f"/inventory/register/new?location={location.id}"
+                f"&inv={quote(q.strip())}"
+            ),
+        }
     )
 
 
@@ -828,6 +887,7 @@ def _render_register_item(
             "category": categories.get(item.category_id) if item.category_id else None,
             "item_location": service.get_location(item.location_id),
             "location": location,
+            "target_location": location or service.get_location(item.location_id),
             "locations": locations,
             "label": label,
             "error": error,

@@ -200,6 +200,16 @@ class TestListSearchStats:
         assert service.find_items(inv="", serial="") == []
         assert service.find_items(inv="нет") == []
 
+    def test_find_items_any_merges_inv_and_serial(self, service):
+        _create(service, inv_number="710124-6777", serial_number="ASSK-0024")
+        _create(service, inv_number="A-1", serial_number="271")
+        _create(service, inv_number="A-2", serial_number="271")
+        assert [i.inv_number for i in service.find_items_any("6777")] == ["710124-6777"]
+        assert sorted(i.inv_number for i in service.find_items_any("271")) == ["A-1", "A-2"]
+        assert [i.inv_number for i in service.find_items_any("assk")] == ["710124-6777"]
+        assert service.find_items_any("") == []
+        assert service.find_items_any("нет") == []
+
     def test_filter_by_label_and_stats(self, service):
         item = _create(service, inv_number="1", serial_number="S1")
         _create(service, inv_number="2", serial_number="S2")

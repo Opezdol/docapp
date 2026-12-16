@@ -5,10 +5,6 @@
 
 <div class="card">
   <h1>Инвентаризация</h1>
-  <p class="hint">Аппаратура отделения: что числится, где находится и кто её передавал.</p>
-</div>
-
-<div class="card">
   <div class="inv-stats">
     <a class="inv-stat" href="/inventory/items">
       <span class="inv-stat-value">{{ stats.total }}</span>
@@ -23,17 +19,20 @@
       <span class="inv-stat-label">с меткой</span>
     </a>
     <span class="inv-stat">
+      <span class="inv-stat-value">{{ stats.free_labels }}</span>
+      <span class="inv-stat-label">свободных меток</span>
+    </span>
+    <span class="inv-stat">
       <span class="inv-stat-value">{{ stats.operating_rooms }}</span>
       <span class="inv-stat-label">операционных</span>
     </span>
   </div>
+  {% if can_manage %}
   <div class="inv-actions">
-    <a class="btn primary" href="/inventory/items">Картотека</a>
-    {% if can_manage %}<a class="btn" href="/inventory/register">Регистрация оборудования</a>{% endif %}
-    {% if can_manage %}<a class="btn" href="/inventory/labels">Печать QR-меток · свободно {{ label_stats.free }}</a>{% endif %}
-    {% if can_manage %}<a class="btn" href="/inventory/import">Импорт Excel</a>{% endif %}
-    {% if can_manage %}<a class="btn" href="/inventory/items/new">Добавить аппарат</a>{% endif %}
+    <a class="btn primary" href="/inventory/register">Регистрация оборудования</a>
+    <a class="btn" href="/inventory/items/new">Добавить аппарат</a>
   </div>
+  {% endif %}
 </div>
 
 <div class="card">
@@ -49,8 +48,11 @@
 </div>
 
 <div class="card">
-  <h2>Справочники</h2>
+  <h2>Справочник</h2>
   <div class="inv-actions">
+    <a class="btn" href="/inventory/items">Картотека</a>
+    {% if can_manage %}<a class="btn" href="/inventory/labels">Печать QR-меток</a>{% endif %}
+    {% if can_manage %}<a class="btn" href="/inventory/import">Импорт Excel</a>{% endif %}
     <a class="btn" href="/inventory/locations">Локации · {{ stats.locations }}</a>
     <a class="btn" href="/inventory/categories">Категории · {{ stats.categories }}</a>
   </div>
