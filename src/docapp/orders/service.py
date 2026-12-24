@@ -17,7 +17,7 @@ import yaml
 
 from docapp.orders.config import OrdersConfig
 from docapp.orders.models import Order, Page, SearchDoc, Topic
-from docapp.orders.search import BM25Index
+from docapp.orders.search import BM25Index, search_tokens
 from docapp.orders.verify import parse_reference, verify_citations
 
 logger = logging.getLogger(__name__)
@@ -333,6 +333,46 @@ def _parse_json_answer(content: str) -> dict:
     if not isinstance(data, dict):
         raise OrdersAnswerError("Модель вернула JSON не объектом")
     return data
+
+
+def _excerpt(text: str, query: str, limit: int) -> str:
+    """Вырезать из длинного раздела абзацы, ближайшие к словам вопроса.
+
+    Разделы «Нормы» бывают длиннее лимита: нужный абзац может стоять в конце.
+    Режем по абзацам, считаем пересечение с токенами вопроса и добираем соседей,
+    чтобы рядом с тезисом остались его цитата и ссылка на страницу.
+    """
+    if len(text) <= limit:
+        return text
+    blocks = [block.strip() for block in re.split(r"\n\s*\n", text) if block.strip()]
+    query_words = set(search_tokens(query))
+    if not query_words or len(blocks) <= 1:
+        return text[:limit]
+    scored = []
+    for index, block in enumerate(blocks):
+        overlap = len(query_words & set(search_tokens(block)))
+        if overlap:
+            scored.append((overlap, index))
+    if not scored:
+        return text[:limit]
+    priority: list[int] = []
+    seen: set[int] = set()
+    for _overlap, index in sorted(scored, key=lambda pair: (-pair[0], pair[1])):
+        for neighbour in (index, index + 1, index - 1):
+            if 0 <= neighbour < len(blocks) and neighbour not in seen:
+                seen.add(neighbour)
+                priority.append(neighbour)
+    chosen: list[int] = []
+    used = 0
+    for index in priority:
+        block = blocks[index]
+        extra = len(block) + (2 if chosen else 0)
+        if used + extra <= limit:
+            chosen.append(index)
+            used += extra
+    if not chosen:
+        return text[:limit]
+    return "\n\n".join(blocks[index] for index in sorted(chosen))
 
 
 class OrdersService:
@@ -752,8 +792,8 @@ class OrdersService:
                     f'страница {hit["order_label"]}, стр. {hit["page"]}'
                     f' · {hit["section"]}'
                 )
-            text = f'{hit["section"]}\n{hit["text"]}'
-            parts.append(f"[{label}]\n{text[: self._config.fragment_chars]}")
+            text = _excerpt(hit["text"], question, self._config.fragment_chars)
+            parts.append(f"[{label}]\n{text}")
         messages = [
             {
                 "role": "user",

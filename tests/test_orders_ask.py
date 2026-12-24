@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from docapp.orders.config import OrdersConfig
-from docapp.orders.service import OrdersAnswerError, OrdersService
+from docapp.orders.service import OrdersAnswerError, OrdersService, _excerpt
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "orders"
@@ -187,3 +187,20 @@ async def test_concurrent_answers_do_not_mix_usage():
         svc.ask("целевой гемоглобин"),
     )
     assert sorted([first["usage"]["cost"], second["usage"]["cost"]]) == [1, 2]
+
+
+def test_long_section_keeps_query_relevant_paragraph_and_its_quote():
+    long_text = "\n\n".join(
+        ["Вводный абзац. " * 60]
+        + [f"Посторонний абзац номер {i}. " * 20 for i in range(8)]
+        + [
+            "13. При длительной операции повторная доза вводится через 4 часа.\n\n"
+            "> При длительной операции повторная доза вводится через 4 часа.\n\n"
+            "— стр. 2"
+        ]
+    )
+    excerpt = _excerpt(long_text, "когда повторять дозу", 1000)
+
+    assert "повторная доза вводится через 4 часа" in excerpt
+    assert "— стр. 2" in excerpt
+    assert len(excerpt) <= 1000
