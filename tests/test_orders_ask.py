@@ -81,6 +81,7 @@ async def test_ask_sends_context_with_zero_temperature_and_no_reasoning():
     prompt = fake.messages[0]["content"]
     assert "целевой гемоглобин" in prompt
     assert "101 от 10.03.2025" in prompt
+    assert "Короткий ответ" in prompt  # страховочный фрагмент карточки темы
     assert "ВОПРОС:" in prompt
     assert result["в_корпусе"] is True
     assert result["цитат_ок"] == 1

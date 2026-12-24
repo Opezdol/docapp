@@ -646,6 +646,70 @@ class OrdersService:
             for hit in hits
         ]
 
+    def _context_hits(
+        self, question: str, snapshot: Snapshot, hits: list[dict]
+    ) -> list[dict]:
+        """Добрать к top-6 два страховочных фрагмента корпуса.
+
+        Карточки тем — курируемый синтез, а «Нормы» паспорта — основное
+        содержание лучшего приказа. Иногда BM25 не выводит их в шесть строк
+        (например, слово в вопросе стоит в другой падежной форме), поэтому
+        ответ теряет факт. Всего фрагментов остаётся не больше восьми.
+        """
+        chosen = list(hits[: min(self._config.top_k, 6)])
+        seen = {
+            (
+                hit["kind"],
+                hit.get("order_slug"),
+                hit.get("topic_slug"),
+                hit["section"],
+                hit.get("page"),
+            )
+            for hit in chosen
+        }
+
+        def add(doc: SearchDoc) -> None:
+            if len(chosen) >= 8:
+                return
+            hit = self._hit(snapshot, doc, 0.0)
+            key = (
+                hit["kind"],
+                hit.get("order_slug"),
+                hit.get("topic_slug"),
+                hit["section"],
+                hit.get("page"),
+            )
+            if key not in seen:
+                chosen.append(hit)
+                seen.add(key)
+
+        topic_found = snapshot.card_index.search(
+            question, n=1, predicate=lambda doc: doc.kind == "topic"
+        )
+        if topic_found:
+            topic_doc = topic_found[0][0]
+            for doc in snapshot.docs:
+                if (
+                    doc.kind == "topic"
+                    and doc.topic_slug == topic_doc.topic_slug
+                    and doc.section == "Короткий ответ"
+                ):
+                    add(doc)
+                    break
+
+        passport_hits = [hit for hit in hits if hit["kind"] == "passport"]
+        if passport_hits:
+            top = max(passport_hits, key=lambda hit: hit["score"])
+            for doc in snapshot.docs:
+                if (
+                    doc.kind == "passport"
+                    and doc.owner_slug == top["order_slug"]
+                    and doc.section == "Нормы"
+                ):
+                    add(doc)
+                    break
+        return chosen
+
     @staticmethod
     def _empty_answer(question: str, started: float, found: list[dict]) -> dict:
         return {
@@ -668,12 +732,12 @@ class OrdersService:
         if not question:
             raise ValueError("Пустой вопрос")
         started = time.perf_counter()
-        hits = self.search(
-            question, only_active=True, limit=self._config.top_k
-        )
-        found = self._found(hits)
+        snapshot = self._snapshot
+        hits = self.search(question, only_active=True, limit=self._config.top_k)
         if not hits:
-            return self._empty_answer(question, started, found)
+            return self._empty_answer(question, started, [])
+        hits = self._context_hits(question, snapshot, hits)
+        found = self._found(hits)
         if self._llm is None:
             raise OrdersAnswerError("LLM-клиент не настроен")
 
