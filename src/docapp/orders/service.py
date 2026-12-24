@@ -1,0 +1,754 @@
+"""Сервис «Приказов»: загрузка корпуса, поиск, проверка цитат и ответ LLM."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+import yaml
+
+from docapp.orders.config import OrdersConfig
+from docapp.orders.models import Order, Page, SearchDoc, Topic
+from docapp.orders.search import BM25Index
+from docapp.orders.verify import parse_reference, verify_citations
+
+logger = logging.getLogger(__name__)
+
+_SECTION_RE = re.compile(r"(?m)^##\s+(.+?)\s*$")
+_PAGE_RE = re.compile(r"(?m)^##\s+Стр\.\s+(\d+)\b.*$")
+_SLUG_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+ANSWER_PROMPT = """Ты — консультант отделения анестезиологии-реанимации по приказам больницы.
+
+Ниже — фрагменты из базы (карточки тем и паспорта приказов). Ответь на вопрос ТОЛЬКО по этим фрагментам.
+
+Верни СТРОГО JSON без обёртки:
+{
+  "в_корпусе": true,
+  "ответ": "2-5 предложений по существу, с номерами приказов и датами",
+  "пункты": [
+    {"утверждение": "короткий тезис", "цитата": "дословный фрагмент из фрагментов ниже",
+     "приказ": "N от DD.MM.YYYY", "страница": 3}
+  ]
+}
+
+Правила:
+- Каждый тезис обязан иметь дословную цитату. Бери её из блока «> …» (в паспортах и карточках тем это и есть проверенная цитата). В паспортах рядом с цитатой стоит только «— стр. N», а номер и дата — в заголовке фрагмента `[паспорт № N от DD.MM.YYYY]`; в карточках тем — строка «— N от DD.MM.YYYY, стр. K». Не цитируй ячейки таблиц и заголовки разделов: они не считаются цитатой.
+- Если во фрагментах ответа нет — верни {"в_корпусе": false, "ответ": "В корпусе ответа нет.", "пункты": []}. Не додумывай и не используй внешние знания.
+- Если «в_корпусе» true, то «пункты» не могут быть пустыми: минимум один тезис с дословной цитатой и ссылкой на приказ и страницу.
+- Если есть отменённый приказ и действующий — опирайся на действующий.
+- Числа (дозы, объёмы, сроки, пороги) приводи только из фрагментов.
+"""
+
+
+class OrdersAnswerError(RuntimeError):
+    """Ответ LLM не получен или не соответствует JSON-контракту."""
+
+
+class AnswerLLM(Protocol):
+    """Минимум, который сервису нужен от LLM-клиента (удобно подменять)."""
+
+    last_usage: dict[str, int] | None
+    last_raw_usage: dict[str, Any] | None
+
+    async def complete_chat(
+        self,
+        messages: list[dict],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+        reasoning_enabled: bool | None = None,
+        timeout: float = 120.0,
+    ) -> str: ...
+
+
+@dataclass
+class Snapshot:
+    """Одно поколение индекса: при reload заменяется целиком."""
+
+    root: Path
+    available: bool
+    orders: dict[str, Order]
+    topics: dict[str, Topic]
+    docs: tuple[SearchDoc, ...]
+    card_texts: dict[str, str]
+    loaded_at: str
+    errors: tuple[str, ...]
+    card_index: BM25Index
+    pages: dict[str, tuple[Page, ...]] = field(default_factory=dict)
+    page_index: BM25Index | None = None
+    lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
+
+
+def _frontmatter(text: str) -> tuple[dict, str]:
+    """Отделить YAML front matter; без него весь файл — тело."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}, text
+    for index in range(1, len(lines)):
+        if lines[index].strip() == "---":
+            try:
+                data = yaml.safe_load("\n".join(lines[1:index])) or {}
+            except yaml.YAMLError:
+                data = {}
+            if not isinstance(data, dict):
+                data = {}
+            return data, "\n".join(lines[index + 1 :]).strip()
+    return {}, text
+
+
+def _truthy(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    return str(value or "").strip().lower() in {"1", "true", "да", "yes"}
+
+
+def _text(value: object) -> str:
+    return str(value or "").strip()
+
+
+def _first_heading(body: str) -> str:
+    for line in body.splitlines():
+        if line.startswith("# "):
+            return line[2:].strip()
+    return ""
+
+
+def _markdown_sections(body: str) -> list[tuple[str, str]]:
+    """Разделы по заголовкам `## `; преамбулу в поиск не включаем."""
+    matches = list(_SECTION_RE.finditer(body))
+    if not matches:
+        text = body.strip()
+        return [("", text)] if text else []
+    sections: list[tuple[str, str]] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(body)
+        sections.append((match.group(1).strip(), body[match.end() : end].strip()))
+    return sections
+
+
+def _parse_pages(text: str) -> tuple[Page, ...]:
+    """Разобрать `## Стр. N`; при отсутствии маркеров — одна страница."""
+    matches = list(_PAGE_RE.finditer(text))
+    if not matches:
+        _, body = _frontmatter(text)
+        return (Page(1, body),) if body.strip() else ()
+    pages: list[Page] = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        pages.append(Page(int(match.group(1)), text[match.end() : end].strip()))
+    return tuple(pages)
+
+
+def _under(root: Path, relative: str) -> Path | None:
+    """Путь из метаданных не должен выходить за каталог корпуса."""
+    if not relative:
+        return None
+    root_resolved = root.resolve()
+    candidate = (root_resolved / relative).resolve()
+    try:
+        candidate.relative_to(root_resolved)
+    except ValueError:
+        return None
+    return candidate
+
+
+def load_snapshot(root: Path) -> Snapshot:
+    """Прочитать decisions/passports/topics и собрать индекс карточек."""
+    loaded_at = datetime.now().isoformat(timespec="seconds")
+    empty = Snapshot(
+        root=root,
+        available=False,
+        orders={},
+        topics={},
+        docs=(),
+        card_texts={},
+        loaded_at=loaded_at,
+        errors=(),
+        card_index=BM25Index(()),
+    )
+    if not root.is_dir():
+        empty.errors = ("Корпус приказов не найден",)
+        return empty
+
+    decisions_file = root / "decisions" / "decisions.json"
+    try:
+        decisions = json.loads(decisions_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        empty.errors = ("Не найден decisions/decisions.json",)
+        return empty
+    except (OSError, ValueError) as exc:
+        empty.errors = (f"Не удалось прочитать decisions.json: {exc}",)
+        return empty
+    if not isinstance(decisions, dict):
+        empty.errors = ("decisions.json должен быть объектом",)
+        return empty
+
+    errors: list[str] = []
+    orders: dict[str, Order] = {}
+    topics: dict[str, Topic] = {}
+    docs: list[SearchDoc] = []
+    card_parts: dict[str, list[str]] = {}
+
+    for slug, decision in sorted(decisions.items()):
+        if not isinstance(decision, dict) or decision.get("решение") != "вкл":
+            continue
+        if not isinstance(slug, str) or not _SLUG_RE.fullmatch(slug):
+            errors.append("Некорректный идентификатор приказа в decisions.json")
+            continue
+        passport_file = _under(root, f"passports/{slug}.md")
+        if passport_file is None:
+            errors.append(f"Некорректный путь паспорта {slug}")
+            continue
+        try:
+            raw = passport_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            errors.append(f"Нет паспорта {slug}")
+            continue
+        meta, body = _frontmatter(raw)
+        json_meta: dict = {}
+        json_file = passport_file.with_suffix(".json")
+        if json_file.exists():
+            try:
+                data = json.loads(json_file.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and isinstance(data.get("meta"), dict):
+                    json_meta = data["meta"]
+            except (OSError, UnicodeError, ValueError):
+                errors.append(f"Не читается JSON паспорта {slug}")
+        combined = {**json_meta, **meta}
+        number = _text(combined.get("номер")) or slug.split("-", 1)[-1]
+        order_date = _text(combined.get("дата"))
+        md_path = _text(combined.get("источник") or combined.get("md"))
+        pdf_path = _text(combined.get("pdf"))
+        note = _text(decision.get("примечание"))
+        cancelled = "отменен" in note.casefold().replace("ё", "е")
+        order = Order(
+            slug=slug,
+            number=number,
+            date=order_date,
+            title=_text(combined.get("тема")),
+            md_path=md_path,
+            pdf_path=pdf_path,
+            cancelled=cancelled,
+            cancelled_note=note if cancelled else "",
+            dsp=_truthy(combined.get("дсп")),
+            passport_body=body,
+        )
+        orders[slug] = order
+        card_parts[slug] = [raw]
+        for section, text in _markdown_sections(body):
+            docs.append(
+                SearchDoc(
+                    kind="passport",
+                    owner_slug=slug,
+                    title=order.label,
+                    section=section,
+                    body=text,
+                    order_slugs=(slug,),
+                )
+            )
+
+    topics_dir = root / "topics"
+    for path in sorted(topics_dir.glob("*.md")) if topics_dir.is_dir() else []:
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            errors.append(f"Не читается карточка темы {path.name}")
+            continue
+        meta, body = _frontmatter(raw)
+        title = _text(meta.get("тема")) or _first_heading(body) or path.stem
+        status = _text(meta.get("статус"))
+        raw_orders = meta.get("приказы")
+        if isinstance(raw_orders, list):
+            order_slugs = tuple(_text(value) for value in raw_orders if _text(value))
+        elif isinstance(raw_orders, str):
+            order_slugs = tuple(re.findall(r"\d{4}-\d+(?:-\w+)?", raw_orders))
+        else:
+            order_slugs = ()
+        topic = Topic(
+            slug=path.stem,
+            title=title,
+            status=status,
+            order_slugs=order_slugs,
+            body=body,
+        )
+        topics[topic.slug] = topic
+        for order_slug in order_slugs:
+            order = orders.get(order_slug)
+            if order is not None and not order.cancelled:
+                card_parts.setdefault(order_slug, []).append(raw)
+        for section, text in _markdown_sections(body):
+            docs.append(
+                SearchDoc(
+                    kind="topic",
+                    owner_slug=topic.slug,
+                    title=topic.title,
+                    section=section,
+                    body=text,
+                    order_slugs=order_slugs,
+                    topic_slug=topic.slug,
+                    status=status,
+                )
+            )
+
+    return Snapshot(
+        root=root,
+        available=True,
+        orders=orders,
+        topics=topics,
+        docs=tuple(docs),
+        card_texts={
+            slug: "\n\n".join(parts) for slug, parts in card_parts.items()
+        },
+        loaded_at=loaded_at,
+        errors=tuple(errors),
+        card_index=BM25Index(docs),
+    )
+
+
+def _parse_json_answer(content: str) -> dict:
+    """Достать JSON из ответа модели, отбросив обёртку/служебные символы."""
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", " ", str(content or ""))
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        stripped = re.sub(r"^```[a-zA-Z]*\s*", "", stripped)
+        stripped = re.sub(r"\s*```$", "", stripped)
+    start, end = stripped.find("{"), stripped.rfind("}")
+    if start < 0 or end <= start:
+        raise OrdersAnswerError("Модель вернула ответ не в JSON")
+    try:
+        data = json.loads(stripped[start : end + 1])
+    except ValueError as exc:
+        raise OrdersAnswerError("Не удалось разобрать JSON ответа модели") from exc
+    if not isinstance(data, dict):
+        raise OrdersAnswerError("Модель вернула JSON не объектом")
+    return data
+
+
+class OrdersService:
+    """Владеет индексом в памяти и обращается к LLM только по найденным фрагментам."""
+
+    def __init__(self, config: OrdersConfig, llm: AnswerLLM | None = None) -> None:
+        self._config = config
+        self._llm = llm
+        self._lock = threading.RLock()
+        # Один LLM-клиент хранит usage в атрибутах; ответы «Приказов»
+        # сериализуем, чтобы два параллельных вопроса не перепутали стоимость.
+        self._answer_lock = asyncio.Lock()
+        self._snapshot = load_snapshot(config.corpus_dir)
+
+    def reload(self) -> dict:
+        """Перечитать файлы и атомарно заменить индекс."""
+        snapshot = load_snapshot(self._config.corpus_dir)
+        with self._lock:
+            self._snapshot = snapshot
+        return self.stats()
+
+    def stats(self) -> dict:
+        snapshot = self._snapshot
+        orders = list(snapshot.orders.values())
+        errors = list(snapshot.errors)
+        return {
+            "available": snapshot.available,
+            "orders": len(orders),
+            "active": sum(not order.cancelled for order in orders),
+            "cancelled": sum(order.cancelled for order in orders),
+            "topics": len(snapshot.topics),
+            "sections": len(snapshot.docs),
+            "loaded_at": snapshot.loaded_at,
+            "errors": errors,
+            "error": errors[0] if errors else "",
+        }
+
+    def meta(self) -> dict:
+        snapshot = self._snapshot
+        years = sorted(
+            {order.year for order in snapshot.orders.values() if order.year}
+        )
+        return {
+            "stats": self.stats(),
+            "years": years,
+            "topics": [
+                {
+                    "slug": topic.slug,
+                    "title": topic.title,
+                    "status": topic.status,
+                    "orders": len(topic.order_slugs),
+                }
+                for topic in sorted(snapshot.topics.values(), key=lambda row: row.slug)
+            ],
+        }
+
+    def order(self, slug: str) -> Order | None:
+        return self._snapshot.orders.get(slug)
+
+    def topics(self) -> list[dict]:
+        snapshot = self._snapshot
+        result: list[dict] = []
+        for topic in sorted(snapshot.topics.values(), key=lambda row: row.slug):
+            orders = []
+            for slug in topic.order_slugs:
+                order = snapshot.orders.get(slug)
+                orders.append(
+                    {
+                        "slug": slug,
+                        "label": order.label if order else slug,
+                        "cancelled": order.cancelled if order else False,
+                    }
+                )
+            result.append(
+                {
+                    "slug": topic.slug,
+                    "title": topic.title,
+                    "status": topic.status,
+                    "orders": orders,
+                    "sections": [
+                        {"section": section, "body": text}
+                        for section, text in _markdown_sections(topic.body)
+                    ],
+                }
+            )
+        return result
+
+    def passport_body(self, slug: str) -> str | None:
+        order = self.order(slug)
+        return order.passport_body if order else None
+
+    def pdf_path(self, slug: str) -> Path | None:
+        order = self.order(slug)
+        if order is None:
+            return None
+        path = _under(self._snapshot.root, order.pdf_path)
+        return path if path is not None and path.is_file() else None
+
+    def _pages(self, snapshot: Snapshot, order: Order) -> tuple[Page, ...]:
+        with snapshot.lock:
+            if order.slug in snapshot.pages:
+                return snapshot.pages[order.slug]
+            path = _under(snapshot.root, order.md_path)
+            pages: tuple[Page, ...] = ()
+            if path is not None and path.is_file():
+                try:
+                    pages = _parse_pages(path.read_text(encoding="utf-8"))
+                except (OSError, UnicodeError):
+                    logger.exception("Не читается текст приказа %s", order.slug)
+            snapshot.pages[order.slug] = pages
+            return pages
+
+    def _page_map(self, snapshot: Snapshot, order: Order) -> dict[int, str]:
+        return {page.number: page.text for page in self._pages(snapshot, order)}
+
+    def _page_index(self, snapshot: Snapshot) -> BM25Index:
+        with snapshot.lock:
+            if snapshot.page_index is not None:
+                return snapshot.page_index
+            docs: list[SearchDoc] = []
+            for order in snapshot.orders.values():
+                for page in self._pages(snapshot, order):
+                    docs.append(
+                        SearchDoc(
+                            kind="page",
+                            owner_slug=order.slug,
+                            title=order.label,
+                            section=f"Страница {page.number}",
+                            body=page.text,
+                            order_slugs=(order.slug,),
+                            page=page.number,
+                        )
+                    )
+            snapshot.page_index = BM25Index(docs)
+            return snapshot.page_index
+
+    @staticmethod
+    def _number(value: object) -> str:
+        text = str(value or "").strip()
+        text = re.sub(r"^\s*№\s*", "", text)
+        return text.lstrip("0") or ("0" if text else "")
+
+    def _matches(
+        self,
+        snapshot: Snapshot,
+        doc: SearchDoc,
+        *,
+        year: object,
+        number: object,
+        topic: str | None,
+        only_active: bool,
+    ) -> bool:
+        orders = [
+            snapshot.orders[slug]
+            for slug in doc.order_slugs
+            if slug in snapshot.orders
+        ]
+        selected = snapshot.topics.get(topic) if topic else None
+        topic_is_document = bool(topic and doc.topic_slug == topic)
+        if topic and not topic_is_document and selected is None:
+            return False
+        needs_one_order = bool(
+            year not in (None, "")
+            or number not in (None, "")
+            or (topic and not topic_is_document)
+        )
+        if needs_one_order:
+            def fits(order: Order) -> bool:
+                if year not in (None, "") and order.year != str(year):
+                    return False
+                if number not in (None, "") and order.number != self._number(number):
+                    return False
+                if (
+                    topic
+                    and not topic_is_document
+                    and selected is not None
+                    and order.slug not in selected.order_slugs
+                ):
+                    return False
+                return True
+
+            if not any(fits(order) for order in orders):
+                return False
+        # Карточки тем — синтез, а не сам отменённый приказ: они остаются
+        # в контексте всегда (ADR-0044), даже если среди их приказов есть отменённый.
+        if (
+            only_active
+            and doc.kind in {"passport", "page"}
+            and any(order.cancelled for order in orders)
+        ):
+            return False
+        return True
+
+    def _hit(self, snapshot: Snapshot, doc: SearchDoc, score: float) -> dict:
+        orders = [
+            snapshot.orders[slug]
+            for slug in doc.order_slugs
+            if slug in snapshot.orders
+        ]
+        topic = snapshot.topics.get(doc.topic_slug) if doc.topic_slug else None
+        url = None
+        if doc.kind == "passport":
+            url = f"/orders/passport/{doc.owner_slug}"
+        elif doc.kind == "page":
+            url = f"/orders/passport/{doc.owner_slug}"
+        return {
+            "kind": doc.kind,
+            "title": doc.title,
+            "section": doc.section,
+            "text": doc.body,
+            "score": round(float(score), 4),
+            "topic_slug": doc.topic_slug,
+            "topic_title": topic.title if topic else "",
+            "status": doc.status,
+            "order_slug": doc.owner_slug if doc.kind != "topic" else None,
+            "order_label": doc.title if doc.kind != "topic" else "",
+            "page": doc.page,
+            "cancelled": any(order.cancelled for order in orders),
+            "orders": [
+                {"slug": order.slug, "label": order.label, "cancelled": order.cancelled}
+                for order in orders
+            ],
+            "url": url,
+        }
+
+    def search(
+        self,
+        query: str,
+        *,
+        year: object = None,
+        number: object = None,
+        topic: str | None = None,
+        only_active: bool = False,
+        limit: int = 10,
+    ) -> list[dict]:
+        """BM25 по карточкам/паспортам, а при промахе — по страницам md."""
+        snapshot = self._snapshot
+        query = str(query or "").strip()
+        limit = max(1, min(int(limit), 50))
+
+        def accepted(doc: SearchDoc) -> bool:
+            return self._matches(
+                snapshot,
+                doc,
+                year=year,
+                number=number,
+                topic=topic,
+                only_active=only_active,
+            )
+
+        if not query:
+            if not any((year not in (None, ""), number not in (None, ""), topic, only_active)):
+                return []
+            docs = [doc for doc in snapshot.docs if accepted(doc)]
+            return [self._hit(snapshot, doc, 0.0) for doc in docs[:limit]]
+
+        found = snapshot.card_index.search(query, n=limit, predicate=accepted)
+        if not found:
+            found = self._page_index(snapshot).search(
+                query, n=limit, predicate=accepted
+            )
+        return [self._hit(snapshot, doc, score) for doc, score in found]
+
+    def _resolve(self, snapshot: Snapshot, reference: str) -> Order | None:
+        text = str(reference or "").strip()
+        if text in snapshot.orders:
+            return snapshot.orders[text]
+        parsed = parse_reference(text)
+        if parsed is None:
+            return None
+        candidates = [
+            order
+            for order in snapshot.orders.values()
+            if order.number == parsed["number"]
+        ]
+        if parsed["date"]:
+            candidates = [order for order in candidates if order.date == parsed["date"]]
+        elif parsed["year"]:
+            candidates = [order for order in candidates if order.year == parsed["year"]]
+        if not candidates:
+            return None
+        # В корпусе есть одинаковые по номеру/дате дубли паспортов (их
+        # распознанный текст совпадает). Ссылка LLM не может их различить,
+        # поэтому берём действующий экземпляр, а при отсутствии — первый
+        # (проверка сама пометит отменённый).
+        active = [order for order in candidates if not order.cancelled]
+        return active[0] if active else candidates[0]
+
+    def verify(self, items: list) -> list[dict]:
+        """Проверить пункты ответа по текущему снимку корпуса."""
+        snapshot = self._snapshot
+        return verify_citations(
+            items,
+            resolve_order=lambda reference: self._resolve(snapshot, reference),
+            pages_for=lambda order: self._page_map(snapshot, order),
+            card_text_for=lambda order: snapshot.card_texts.get(order.slug, ""),
+        )
+
+    @staticmethod
+    def _found(hits: list[dict]) -> list[dict]:
+        return [
+            {
+                "kind": hit["kind"],
+                "title": hit["title"],
+                "section": hit["section"],
+                "order_label": hit["order_label"],
+                "page": hit["page"],
+                "topic_slug": hit["topic_slug"],
+                "url": hit["url"],
+            }
+            for hit in hits
+        ]
+
+    @staticmethod
+    def _empty_answer(question: str, started: float, found: list[dict]) -> dict:
+        return {
+            "вопрос": question,
+            "в_корпусе": False,
+            "ответ": "В корпусе ответа нет.",
+            "пункты": [],
+            "цитат_ок": 0,
+            "цитат_битых": 0,
+            "дефект": False,
+            "предупреждение": "",
+            "найдено": found,
+            "usage": None,
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+        }
+
+    async def ask(self, question: str) -> dict:
+        """Найти фрагменты, спросить LLM и проверить каждую цитату кодом."""
+        question = str(question or "").strip()
+        if not question:
+            raise ValueError("Пустой вопрос")
+        started = time.perf_counter()
+        hits = self.search(
+            question, only_active=True, limit=self._config.top_k
+        )
+        found = self._found(hits)
+        if not hits:
+            return self._empty_answer(question, started, found)
+        if self._llm is None:
+            raise OrdersAnswerError("LLM-клиент не настроен")
+
+        parts: list[str] = []
+        for hit in hits:
+            if hit["kind"] == "topic":
+                label = f'тема {hit["topic_title"]} · {hit["section"]}'
+            elif hit["kind"] == "passport":
+                label = f'паспорт {hit["order_label"]} · {hit["section"]}'
+            else:
+                label = (
+                    f'страница {hit["order_label"]}, стр. {hit["page"]}'
+                    f' · {hit["section"]}'
+                )
+            text = f'{hit["section"]}\n{hit["text"]}'
+            parts.append(f"[{label}]\n{text[: self._config.fragment_chars]}")
+        messages = [
+            {
+                "role": "user",
+                "content": ANSWER_PROMPT
+                + "\n\n---\n\nВОПРОС: "
+                + question
+                + "\n\nФРАГМЕНТЫ:\n"
+                + "\n\n".join(parts),
+            }
+        ]
+        try:
+            async with self._answer_lock:
+                content = await self._llm.complete_chat(
+                    messages,
+                    temperature=0.0,
+                    max_tokens=3000,
+                    reasoning_enabled=False,
+                    timeout=30.0,
+                )
+                usage = getattr(self._llm, "last_raw_usage", None) or getattr(
+                    self._llm, "last_usage", None
+                )
+        except Exception as exc:  # noqa: BLE001 — HTTP/JSON ошибки клиента
+            raise OrdersAnswerError("Не удалось получить ответ сервиса ИИ") from exc
+        data = _parse_json_answer(content)
+        in_corpus = _truthy(data.get("в_корпусе"))
+        answer = str(data.get("ответ") or "").strip()
+        raw_items = data.get("пункты") or []
+        if not isinstance(raw_items, list):
+            raw_items = []
+        items = self.verify([item for item in raw_items if isinstance(item, dict)])
+        if not in_corpus:
+            answer = "В корпусе ответа нет."
+            items = []
+        ok = sum(
+            1
+            for item in items
+            if item.get("цитата_проверена") or item.get("проверена_по_значениям")
+        )
+        bad = len(items) - ok
+        defect = bool(in_corpus and ok == 0)
+        if isinstance(usage, dict):
+            usage = dict(usage)
+        return {
+            "вопрос": question,
+            "в_корпусе": bool(in_corpus),
+            "ответ": answer,
+            "пункты": items,
+            "цитат_ок": ok,
+            "цитат_битых": bad,
+            "дефект": defect,
+            "предупреждение": (
+                "Внимание: в ответе нет ни одной подтверждённой цитаты — "
+                "это дефект ответа, не используйте его как основание."
+                if defect
+                else ""
+            ),
+            "найдено": found,
+            "usage": usage,
+            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "модель": self._config.llm_model,
+        }

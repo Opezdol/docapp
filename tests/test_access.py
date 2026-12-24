@@ -26,7 +26,7 @@ class TestPermissionsTable:
 
     def test_permissions_are_namespaced(self):
         """Разрешение всегда «модуль.действие» — от этого зависит меню."""
-        modules = {"records", "scales", "wiki", "needs", "duty", "distribution", "signatures", "admin", "inventory"}
+        modules = {"records", "scales", "wiki", "orders", "needs", "duty", "distribution", "signatures", "admin", "inventory"}
         for role, granted in access.ALLOWED.items():
             for permission in granted:
                 module, _, action = permission.partition(".")
@@ -72,6 +72,16 @@ class TestPermissionsTable:
             (DOCTOR, access.INVENTORY_VIEW, False),
             (DOCTOR, access.INVENTORY_MANAGE, False),
             (EDITOR, access.INVENTORY_VIEW, False),
+            # «Приказы» (ADR-0043): читают врач, заведующий и редактор;
+            # обновлять базу может только заведующий.
+            (DOCTOR, access.ORDERS_READ, True),
+            (EDITOR, access.ORDERS_READ, True),
+            (HEAD, access.ORDERS_READ, True),
+            (HEAD, access.ORDERS_MANAGE, True),
+            (DOCTOR, access.ORDERS_MANAGE, False),
+            (EDITOR, access.ORDERS_MANAGE, False),
+            (NURSE, access.ORDERS_READ, False),
+            (HEAD_NURSE, access.ORDERS_READ, False),
             # редактор — врач с правом курирования документов
             (EDITOR, access.RECORDS_EDIT, True),
             (EDITOR, access.WIKI_CURATE, True),
@@ -127,7 +137,7 @@ class TestMenu:
 
     def test_covers_all_menu_modules(self):
         modules = {item.module for item in access.MENU}
-        assert modules == {"records", "scales", "wiki", "needs", "duty", "distribution", "admin", "inventory"}
+        assert modules == {"records", "scales", "wiki", "orders", "needs", "duty", "distribution", "admin", "inventory"}
 
     def test_paths_are_unique(self):
         paths = [item.path for item in access.MENU]
@@ -138,7 +148,7 @@ class TestMenu:
         [
             # «Распределение» — раздел заведующего (ADR-0024); «Чат» до доработки
             # виден только заведующему и редактору (12.09.2026).
-            (DOCTOR, ["Анестезии", "Шкалы", "Дежурства"]),
+            (DOCTOR, ["Анестезии", "Шкалы", "Приказы", "Дежурства"]),
             (NURSE, ["Анестезии", "Потребности", "Инвентаризация"]),
             (HEAD_NURSE, ["Анестезии", "Потребности", "Инвентаризация", "Панель"]),  # вкладка «Препараты», ADR-0040
             (
@@ -147,6 +157,7 @@ class TestMenu:
                     "Анестезии",
                     "Шкалы",
                     "Чат",
+                    "Приказы",
                     "Потребности",
                     "Дежурства",
                     "Распределение",
@@ -154,7 +165,7 @@ class TestMenu:
                     "Панель",
                 ],
             ),
-            (EDITOR, ["Анестезии", "Шкалы", "Чат", "Дежурства"]),
+            (EDITOR, ["Анестезии", "Шкалы", "Чат", "Приказы", "Дежурства"]),
         ],
     )
     def test_menu_for_role(self, role, expected):

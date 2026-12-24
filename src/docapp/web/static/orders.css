@@ -1,0 +1,194 @@
+/* Раздел «Приказы»: вопрос, поиск, темы, паспорт приказа.
+   Палитра проекта: #1565c0, #eef2f7, #f7f9fc. */
+
+[hidden] { display: none !important; }
+
+.orders-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.orders-head .hint { margin-top: 0; }
+
+.orders-status {
+  margin: 4px 0 12px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #e8f2fd;
+  color: #16467c;
+  font-size: 0.9rem;
+}
+
+.orders-status-warn {
+  background: #fff4df;
+  color: #6b4700;
+}
+
+.orders-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 0 12px;
+}
+
+.orders-tab {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: #fff;
+  color: #1a1a2e;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  border: 1px solid #e3e8ef;
+  cursor: pointer;
+}
+
+.orders-tab.active {
+  background: #1565c0;
+  color: #fff;
+  border-color: #1565c0;
+}
+
+.orders-view { padding-top: 4px; }
+.orders-label { display: block; margin: 8px 0 6px; font-size: 0.9rem; color: #444; }
+
+.orders-question-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.orders-question-row input { flex: 1; min-width: 0; }
+.orders-question-row button { width: auto; flex-shrink: 0; }
+
+.orders-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.orders-filters label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: #555;
+}
+
+.orders-filters .orders-check {
+  flex-direction: row;
+  align-items: center;
+  align-self: end;
+  gap: 7px;
+  padding-bottom: 12px;
+}
+
+.orders-filters .orders-check input { width: auto; min-height: 0; }
+
+@media (min-width: 680px) {
+  .orders-filters { grid-template-columns: 1fr 1fr 1.6fr 1.1fr; }
+}
+
+.orders-result,
+.orders-point,
+.orders-topic {
+  border: 1px solid #e3e8ef;
+  border-radius: 10px;
+  padding: 12px;
+  margin: 10px 0;
+  background: #fff;
+}
+
+.orders-result h3,
+.orders-topic h2 { margin: 6px 0 6px; font-size: 1rem; }
+.orders-result h3 a { color: #1565c0; text-decoration: none; }
+.orders-result-meta { font-size: 0.77rem; color: #667; }
+.orders-result-orders { margin: 4px 0; font-size: 0.87rem; }
+.orders-result-orders a { color: #1565c0; }
+
+.orders-snippet,
+.orders-topic-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.93rem;
+  color: #334;
+}
+
+.orders-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #445;
+  font-size: 0.75rem;
+}
+
+.orders-badge-ok { background: #e6f4ea; color: #1b5e20; }
+.orders-badge-cancelled { background: #fdecea; color: #a61b1b; }
+
+.orders-topic-status { color: #667; font-size: 0.8rem; }
+.orders-topic-orders { font-size: 0.85rem; color: #556; }
+.orders-topic-section { margin: 8px 0; }
+.orders-topic-section summary { cursor: pointer; font-weight: 600; }
+.orders-topic-text { padding: 6px 0 0 8px; }
+
+.orders-answer-text {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f7f9fc;
+  font-size: 1.02rem;
+  line-height: 1.45;
+}
+
+.orders-verdict {
+  margin: 14px 0 8px;
+  font-weight: 700;
+  color: #1b5e20;
+}
+
+.orders-verdict-none { color: #865500; }
+
+.orders-point-head { margin-bottom: 6px; }
+.orders-point-ok { border-left: 4px solid #2e7d32; }
+.orders-point-bad { border-left: 4px solid #9e9e9e; background: #f7f7f7; color: #555; }
+.orders-claim { margin: 6px 0; font-weight: 600; }
+.orders-point blockquote {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 3px solid #c5d3e6;
+  background: #f7f9fc;
+  color: #334;
+  white-space: pre-wrap;
+}
+
+.orders-reference a { color: #1565c0; }
+.orders-warning {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fdecea;
+  color: #8a1c1c;
+  font-size: 0.9rem;
+}
+
+.orders-found { margin-top: 8px; font-size: 0.87rem; color: #556; }
+.orders-found ul { margin: 5px 0; padding-left: 20px; }
+.orders-found a { color: #1565c0; }
+
+.orders-passport-head h1 { margin-bottom: 6px; }
+.orders-back { color: #1565c0; text-decoration: none; font-size: 0.9rem; }
+.orders-badges { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.orders-passport { font-size: 0.98rem; line-height: 1.45; overflow-wrap: anywhere; }
+.orders-passport h1, .orders-passport h2, .orders-passport h3 { line-height: 1.25; }
+.orders-passport h2 { margin-top: 18px; }
+.orders-passport blockquote {
+  margin: 8px 0;
+  padding: 4px 10px;
+  border-left: 3px solid #c5d3e6;
+  color: #445;
+  white-space: pre-wrap;
+}
+.orders-passport table { border-collapse: collapse; }
+.orders-passport td, .orders-passport th { border: 1px solid #dce3ed; padding: 4px 6px; }

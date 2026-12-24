@@ -23,12 +23,14 @@ def _isolated_module_dirs(tmp_path_factory):
         "DISTRIBUTION_DIR",
         "DOCAPP_SIGNATURES_DIR",
         "DOCAPP_INVENTORY_DIR",
+        "DOCAPP_ORDERS_DIR",
     )
     }
     os.environ["WIKI_SOURCES_DIR"] = str(base / "wiki-sources")
     os.environ["DISTRIBUTION_DIR"] = str(base / "distribution")
     os.environ["DOCAPP_SIGNATURES_DIR"] = str(base / "signatures")
     os.environ["DOCAPP_INVENTORY_DIR"] = str(base / "inventory")
+    os.environ["DOCAPP_ORDERS_DIR"] = str(base / "orders")
     yield
     for name, value in previous.items():
         if value is None:

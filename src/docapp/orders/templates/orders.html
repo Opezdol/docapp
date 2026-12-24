@@ -1,0 +1,95 @@
+{% extends "base.html" %}
+{% block title %}Приказы — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/orders.css?v={{ git_revision }}">
+
+<div class="card orders-card" id="orders-app">
+  <div class="orders-head">
+    <div>
+      <h1>Приказы</h1>
+      <p class="hint">Поиск по внутренним приказам и ответы только по найденным фрагментам — с проверяемой цитатой, номером и страницей.</p>
+    </div>
+    {% if is_head %}
+    <button type="button" id="orders-reload" class="btn">Обновить базу</button>
+    {% endif %}
+  </div>
+
+  <div id="orders-banner" class="dc-banner" hidden></div>
+  <div id="orders-status" class="orders-status {% if not meta.stats.available or not meta.stats.orders %}orders-status-warn{% endif %}">
+    {% if meta.stats.available and meta.stats.orders %}
+    В корпусе: {{ meta.stats.orders }} приказов (действующих — {{ meta.stats.active }}, отменённых — {{ meta.stats.cancelled }}), тем — {{ meta.stats.topics }}.
+    {% else %}
+    Корпус пока не загружен{% if meta.stats.error %}: {{ meta.stats.error }}{% endif %}.
+    {% endif %}
+  </div>
+
+  <div class="orders-tabs" role="tablist" aria-label="Разделы приказов">
+    <button type="button" class="orders-tab active" data-view="ask">Спросить</button>
+    <button type="button" class="orders-tab" data-view="search">Поиск</button>
+    <button type="button" class="orders-tab" data-view="topics">Темы</button>
+  </div>
+
+  <section id="orders-view-ask" class="orders-view" aria-label="Вопрос по приказам">
+    <form id="orders-ask-form" autocomplete="off">
+      <label class="orders-label" for="orders-question">Вопрос по приказам</label>
+      <div class="orders-question-row">
+        <input type="text" id="orders-question" maxlength="2000"
+               placeholder="Например: условия массивной гемотрансфузии" required>
+        <button type="submit" id="orders-ask-button" class="primary">Спросить</button>
+      </div>
+    </form>
+    <p class="hint">Ответ строится только по найденным разделам корпуса. Утверждение без подтверждённой цитаты будет помечено.</p>
+    <div id="orders-answer" aria-live="polite"></div>
+  </section>
+
+  <section id="orders-view-search" class="orders-view" aria-label="Поиск по корпусу" hidden>
+    <form id="orders-search-form" autocomplete="off">
+      <label class="orders-label" for="orders-search-query">Слова для поиска</label>
+      <div class="orders-question-row">
+        <input type="search" id="orders-search-query" placeholder="Например: гемотрансфузия">
+        <button type="submit" class="primary">Найти</button>
+      </div>
+      <div class="orders-filters">
+        <label>Год
+          <select id="orders-search-year">
+            <option value="">Все годы</option>
+            {% for year in meta.years %}
+            <option value="{{ year }}">{{ year }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Номер
+          <input type="text" id="orders-search-number" inputmode="numeric" placeholder="например, 237">
+        </label>
+        <label>Тема
+          <select id="orders-search-topic">
+            <option value="">Все темы</option>
+            {% for topic in meta.topics %}
+            <option value="{{ topic.slug }}">{{ topic.title }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="orders-check">
+          <input type="checkbox" id="orders-search-active">
+          <span>Только действующие</span>
+        </label>
+      </div>
+    </form>
+    <p class="hint">Отменённые приказы находятся поиском, но помечены и не используются в ответах.</p>
+    <div id="orders-search-summary" class="hint"></div>
+    <div id="orders-search-results"></div>
+  </section>
+
+  <section id="orders-view-topics" class="orders-view" aria-label="Темы приказов" hidden>
+    <div id="orders-topics-list"><p class="hint">Загрузка тем…</p></div>
+  </section>
+</div>
+
+<script>
+  window.ORDERS = {
+    isHead: {{ 'true' if is_head else 'false' }},
+    hasCorpus: {{ 'true' if meta.stats.available and meta.stats.orders else 'false' }}
+  };
+</script>
+<script src="/static/orders.js?v={{ git_revision }}"></script>
+{% endblock %}

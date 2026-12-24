@@ -322,6 +322,21 @@ check("inventory.js стартует на странице регистраци�
 check("inventory.js стартует на форме привязки метки", () => {
   runPageFile(join(STATIC, "inventory.js"), ["inv-bind-form", "inv-register-page", "inv-scan-overlay"]);
 });
+check("orders.js молча выходит на чужой странице", () => {
+  runPageFile(join(STATIC, "orders.js"), []);
+});
+check("orders.js стартует на странице приказов", () => {
+  const calls = runPageFile(join(STATIC, "orders.js"), [
+    "orders-app", "orders-banner", "orders-answer", "orders-ask-form",
+    "orders-search-form", "orders-search-results", "orders-search-summary",
+    "orders-topics-list", "orders-status", "orders-search-year",
+    "orders-search-topic", "orders-search-query", "orders-search-number",
+    "orders-search-active", "orders-question", "orders-ask-button",
+  ]);
+  return calls.includes("/orders/api/meta") && calls.includes("/orders/api/topics")
+    ? null
+    : "не дошёл до запросов мета/тем: " + JSON.stringify(calls);
+});
 check("на странице заявок уживаются оба сценария", () => {
   const ids = ["needs-app", "needs-banner", "needs-board", "needs-points", "analytics-form",
                "analytics-banner", "analytics-from", "analytics-to", "analytics-base",
@@ -372,7 +387,7 @@ check("страницы со сценарием наследуют base.html (а
   const guilty = [];
   for (const path of templates) {
     const text = read(path);
-    const own = text.search(/\/static\/(needs|needs-analytics|duty|compendium|compendium-article|signatures|pwa-install)\.js/);
+    const own = text.search(/\/static\/(needs|needs-analytics|duty|compendium|compendium-article|signatures|pwa-install|orders)\.js/);
     if (own < 0) continue;
     const extendsBase = /\{%\s*extends\s+["'][^"']*base\.html["']\s*%\}/.test(text);
     if (!extendsBase && text.indexOf("/static/lib/core.js") < 0) guilty.push(relative(ROOT, path));

@@ -91,6 +91,52 @@ async def test_llm_http_error_raises():
             pass
 
 
+@pytest.mark.asyncio
+async def test_llm_complete_chat_sends_json_controls_and_keeps_usage():
+    captured: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["payload"] = json.loads(request.content)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "{\"ok\": true}"}}],
+                "usage": {
+                    "prompt_tokens": 20,
+                    "completion_tokens": 7,
+                    "cost": 0.42,
+                },
+            },
+            request=request,
+        )
+
+    client = make_llm(handler)
+    content = await client.complete_chat(
+        [{"role": "user", "content": "Верни JSON"}],
+        temperature=0.0,
+        max_tokens=3000,
+        reasoning_enabled=False,
+    )
+
+    assert content == '{"ok": true}'
+    assert captured["payload"]["stream"] is False
+    assert captured["payload"]["temperature"] == 0.0
+    assert captured["payload"]["max_tokens"] == 3000
+    assert captured["payload"]["reasoning"] == {"enabled": False}
+    assert client.last_usage == {"prompt_tokens": 20, "completion_tokens": 7}
+    assert client.last_raw_usage["cost"] == 0.42
+
+
+@pytest.mark.asyncio
+async def test_llm_complete_chat_http_error_raises():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="temporarily unavailable", request=request)
+
+    client = make_llm(handler)
+    with pytest.raises(RuntimeError, match="LLM API ошибка 503"):
+        await client.complete_chat([{"role": "user", "content": "x"}])
+
+
 # ── vision ────────────────────────────────────────────────────────────
 
 def make_vision(handler) -> VisionClient:

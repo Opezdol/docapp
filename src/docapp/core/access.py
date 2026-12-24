@@ -56,6 +56,11 @@ WIKI_CURATE = "wiki.curate"
 #: «Чат»: настройки консультанта (только заведующий).
 WIKI_SETTINGS = "wiki.settings"
 
+#: «Приказы»: поиск и вопросы по корпусу (ADR-0043).
+ORDERS_READ = "orders.read"
+#: «Приказы»: перечитать корпус из файлов — только заведующий.
+ORDERS_MANAGE = "orders.manage"
+
 #: «Потребности»: своя заявка точки пополнения.
 NEEDS_VIEW_OWN = "needs.view_own"
 #: «Потребности»: все точки, доска, отчёты и аналитика.
@@ -102,6 +107,7 @@ ALLOWED: dict[str, frozenset[str]] = {
             DUTY_EDIT_OWN,
             SCALES_USE,
             SIGNATURES_OWN,
+            ORDERS_READ,
         }
     ),
     NURSE: frozenset(
@@ -139,6 +145,8 @@ ALLOWED: dict[str, frozenset[str]] = {
             WIKI_READ,
             WIKI_CURATE,
             WIKI_SETTINGS,
+            ORDERS_READ,
+            ORDERS_MANAGE,
             NEEDS_VIEW_ALL,
             NEEDS_MANAGE,
             NEEDS_CATALOG,
@@ -157,6 +165,7 @@ ALLOWED: dict[str, frozenset[str]] = {
             DUTY_VIEW_OWN,
             DUTY_EDIT_OWN,
             SCALES_USE,
+            ORDERS_READ,
         }
     ),
 }
@@ -184,6 +193,7 @@ MENU: tuple[MenuItem, ...] = (
     # только заведующему и редактору — у врача и старшей сестры права
     # `wiki.read` нет вовсе, поэтому и пункта меню у них нет.
     MenuItem("/wiki", "Чат", "wiki"),
+    MenuItem("/orders", "Приказы", "orders"),
     MenuItem("/needs", "Потребности", "needs"),
     MenuItem("/duty", "Дежурства", "duty"),
     # «Распределение» — раздел заведующего: у него своё разрешение

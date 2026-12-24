@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Паспорт {{ order.label }} — docapp{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="/static/orders.css?v={{ git_revision }}">
+
+<div class="card orders-passport-head">
+  <a class="orders-back" href="/orders">← Приказы</a>
+  <h1>Паспорт приказа {{ order.label }}</h1>
+  {% if order.title %}<p>{{ order.title }}</p>{% endif %}
+  <p class="orders-badges">
+    {% if order.cancelled %}
+    <span class="orders-badge orders-badge-cancelled">отменён</span>
+    {% endif %}
+    {% if order.dsp %}
+    <span class="orders-badge">ДСП</span>
+    {% endif %}
+    {% if has_pdf %}
+    <a class="btn" href="/orders/pdf/{{ order.slug }}">Открыть PDF</a>
+    {% else %}
+    <span class="hint">PDF не включён в эту копию корпуса.</span>
+    {% endif %}
+  </p>
+  {% if order.cancelled and order.cancelled_note %}
+  <p class="orders-warning">{{ order.cancelled_note }}</p>
+  {% endif %}
+</div>
+
+<div class="card orders-passport">{{ body_html | safe }}</div>
+{% endblock %}

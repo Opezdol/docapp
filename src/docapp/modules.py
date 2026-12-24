@@ -21,6 +21,7 @@ from docapp.distribution.module import MODULE as DISTRIBUTION
 from docapp.duty.module import MODULE as DUTY
 from docapp.inventory.module import MODULE as INVENTORY
 from docapp.needs.module import MODULE as NEEDS
+from docapp.orders.module import MODULE as ORDERS
 from docapp.people.module import MODULE as PEOPLE
 from docapp.records.module import MODULE as RECORDS
 from docapp.scales.module import MODULE as SCALES
@@ -35,6 +36,7 @@ MODULES: tuple[Module, ...] = (
     RECORDS,
     SCALES,
     COMPENDIUM,
+    ORDERS,
     NEEDS,
     DUTY,
     DISTRIBUTION,

@@ -28,6 +28,9 @@ class LLMClient:
         self.config = config
         self.transport = transport
         self.last_usage: dict[str, int] | None = None
+        # Полный usage последнего нестримингового ответа: RouterAI кладёт туда
+        # стоимость, а она нужна критерию цены ответа в «Приказах».
+        self.last_raw_usage: dict | None = None
 
     async def stream_chat(
         self, messages: list[dict], temperature: float = 0.1
@@ -80,3 +83,63 @@ class LLMClient:
                     content = delta.get("content")
                     if content:
                         yield content
+
+    async def complete_chat(
+        self,
+        messages: list[dict],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+        reasoning_enabled: bool | None = None,
+        timeout: float = 120.0,
+    ) -> str:
+        """Один нестриминговый ответ; для «Приказов» — строгий JSON.
+
+        `reasoning_enabled=False` добавляет RouterAI поле
+        `reasoning: {"enabled": false}`. Стриминговый `stream_chat` остаётся
+        прежним и этот параметр не посылает.
+        """
+        self.last_usage = None
+        self.last_raw_usage = None
+        url = f"{self.config.base_url}/chat/completions"
+        headers = {"Authorization": f"Bearer {self.config.api_key}"}
+        payload: dict = {
+            "model": self.config.llm_model,
+            "messages": messages,
+            "stream": False,
+            "temperature": temperature,
+        }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        if reasoning_enabled is not None:
+            payload["reasoning"] = {"enabled": bool(reasoning_enabled)}
+        async with httpx.AsyncClient(timeout=timeout, transport=self.transport) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code >= 400:
+                body = resp.text
+                raise RuntimeError(
+                    f"LLM API ошибка {resp.status_code}: {body[:200]}"
+                )
+            try:
+                data = resp.json()
+            except ValueError as exc:
+                raise RuntimeError("LLM API вернул ответ не в JSON") from exc
+        usage = data.get("usage")
+        if isinstance(usage, dict):
+            self.last_raw_usage = usage
+            self.last_usage = {
+                "prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                "completion_tokens": int(usage.get("completion_tokens") or 0),
+            }
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError("LLM API вернул ответ без choices")
+        message = choices[0].get("message") or {}
+        content = message.get("content")
+        if isinstance(content, list):
+            return "".join(
+                str(part.get("text") or "")
+                for part in content
+                if isinstance(part, dict)
+            )
+        return str(content or "")

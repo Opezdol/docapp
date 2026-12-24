@@ -54,6 +54,7 @@ class TestModuleContract:
             "records",
             "scales",
             "wiki",
+            "orders",
             "needs",
             "duty",
             "distribution",
@@ -77,6 +78,12 @@ class TestModuleContract:
         distribution = next(module for module in MODULES if module.name == "distribution")
         assert distribution.schema is None
         assert distribution.router is not None
+
+    def test_orders_has_no_schema(self):
+        """«Приказы» читают файлы: своей таблицы и миграций у них нет."""
+        orders = next(module for module in MODULES if module.name == "orders")
+        assert orders.schema is None
+        assert orders.router is not None
 
     def test_app_modules_have_container_and_router(self):
         """У модуля есть сборка; HTTP-адаптер — у всех, кроме справочника."""
