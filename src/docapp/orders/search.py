@@ -14,6 +14,18 @@ from rank_bm25 import BM25Okapi
 
 from docapp.orders.models import SearchDoc
 
+#: Шкала BM25 здесь выше, чем в коротких секциях «Чата»: совпадение заголовка
+#: раздела с вопросом должно выводить «Условия»/«Нормы»/«Кто отвечает» наверх.
+TITLE_MATCH_BOOST = 5.0
+
+_TITLE_STOP = {
+    "без", "был", "была", "были", "быть", "вам", "вас", "все", "где", "для",
+    "его", "ее", "если", "есть", "еще", "или", "как", "какая", "какие", "какой",
+    "кто", "когда", "может", "можно", "над", "надо", "него", "нее", "нет", "она",
+    "они", "оно", "при", "про", "себя", "так", "там", "тебя", "тоже", "только",
+    "уже", "чем", "что", "чтобы", "это", "эта", "эти", "этот",
+}
+
 
 def tokenize(text: str) -> list[str]:
     """Слова и числа в нижнем регистре — как в `wiki.search`."""
@@ -28,6 +40,15 @@ def search_tokens(text: str) -> list[str]:
     контрольный вопрос теряет нужную карточку темы.
     """
     return [word[:6] for word in tokenize(text)]
+
+
+def title_words(text: str) -> set[str]:
+    """Значимые слова заголовка: без «и», «для», «что» и прочих служебных."""
+    return {
+        word
+        for word in search_tokens(text)
+        if len(word) >= 3 and word not in _TITLE_STOP
+    }
 
 
 class BM25Index:
@@ -61,14 +82,14 @@ class BM25Index:
         if not tokens:
             return []
         scores = self._bm25.get_scores(tokens)
-        query_words = set(tokens)
+        query_words = title_words(query)
         ranked: list[tuple[float, int]] = []
         for i, doc in enumerate(self._docs):
             if predicate is not None and not predicate(doc):
                 continue
             score = float(scores[i])
-            if query_words & set(search_tokens(doc.section)):
-                score += 0.5
+            if query_words & title_words(doc.section):
+                score += TITLE_MATCH_BOOST
             if score > 0:
                 ranked.append((score, i))
         ranked.sort(key=lambda pair: (-pair[0], pair[1]))

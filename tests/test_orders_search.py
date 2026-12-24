@@ -4,6 +4,8 @@ from pathlib import Path
 import shutil
 
 from docapp.orders.config import OrdersConfig
+from docapp.orders.models import SearchDoc
+from docapp.orders.search import BM25Index, title_words
 from docapp.orders.service import OrdersService
 
 
@@ -115,3 +117,13 @@ def test_search_falls_back_to_md_pages():
 def test_search_without_matches_is_empty():
     assert service().search("совершенно неизвестный термин") == []
     assert service().search("") == []
+
+
+def test_title_boost_ignores_service_words():
+    assert title_words("Числа и объёмы") == {"числа", "объёмы"}
+    docs = [
+        SearchDoc("topic", "a", "A", "Числа и объёмы", "длинный текст про отделение", ("a",), "a"),
+        SearchDoc("topic", "a", "A", "Условия", "длинный текст про отделение", ("a",), "a"),
+    ]
+    hits = BM25Index(docs).search("условия для отделения", n=2)
+    assert hits[0][0].section == "Условия"
