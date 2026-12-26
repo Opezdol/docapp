@@ -17,6 +17,8 @@ class Order:
     pdf_path: str
     cancelled: bool = False
     cancelled_note: str = ""
+    cancelled_by: tuple[str, ...] = ()
+    cancellation_source: str = ""
     dsp: bool = False
     passport_body: str = ""
 

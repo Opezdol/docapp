@@ -6,6 +6,7 @@ import json
 
 from docapp.orders.config import (
     DEFAULT_ORDERS_MODEL,
+    DEFAULT_ORDERS_PROVIDER,
     OrdersConfig,
     load_orders_config,
 )
@@ -122,11 +123,75 @@ def test_meta_has_filter_values():
 
 def test_config_defaults_and_env_override(monkeypatch):
     monkeypatch.delenv("ORDERS_LLM_MODEL", raising=False)
+    monkeypatch.delenv("ORDERS_LLM_PROVIDER", raising=False)
     monkeypatch.setenv("DOCAPP_ORDERS_DIR", "data/orders")
     config = load_orders_config()
-    assert config.llm_model == DEFAULT_ORDERS_MODEL == "deepseek/deepseek-v4.1-flash-1214"
+    assert config.llm_model == DEFAULT_ORDERS_MODEL == "qwen/qwen4-35b-a3b"
+    assert config.llm_provider == DEFAULT_ORDERS_PROVIDER == "venice"
     assert config.corpus_dir.name == "orders"
     assert config.corpus_dir.is_absolute()
 
     monkeypatch.setenv("ORDERS_LLM_MODEL", "provider/model-test")
-    assert load_orders_config().llm_model == "provider/model-test"
+    monkeypatch.setenv("ORDERS_LLM_PROVIDER", "test-provider")
+    loaded = load_orders_config()
+    assert loaded.llm_model == "provider/model-test"
+    assert loaded.llm_provider == "test-provider"
+
+
+def test_link_cancellation_excludes_order_but_keeps_it_searchable(tmp_path):
+    root = tmp_path / "orders"
+    shutil.copytree(FIXTURE, root)
+    (root / "passports" / "2026-201.json").write_text(
+        json.dumps(
+            {"data": {"отменяет": ["101 от 10.03.2025"]}},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    service = make_service(root)
+    stats = service.stats()
+    order = service.order("2025-101")
+
+    assert order is not None
+    assert order.cancelled is True
+    assert order.cancellation_source == "passport"
+    assert order.cancelled_by == ("№ 201 от 20.02.2026",)
+    assert "201" in order.cancelled_note
+    assert stats["active"] == 1
+    assert stats["cancelled"] == 2
+    assert stats["cancelled_by_links"] == 1
+    assert service.search("гемоглобин")  # отменённый остаётся доступен поиску
+    assert all(
+        hit.get("order_slug") != "2025-101"
+        for hit in service.search("гемоглобин", only_active=True)
+    )
+    assert any(
+        row["slug"] == "2025-101" and row["source"] == "passport"
+        for row in service.meta()["cancellations"]
+    )
+
+
+def test_ambiguous_cancellation_reference_is_not_guessed(tmp_path):
+    root = tmp_path / "orders"
+    shutil.copytree(FIXTURE, root)
+    shutil.copy(
+        root / "passports" / "2025-101.md",
+        root / "passports" / "2025-101-2.md",
+    )
+    decisions = root / "decisions" / "decisions.json"
+    data = json.loads(decisions.read_text(encoding="utf-8"))
+    data["2025-101-2"] = {"решение": "вкл"}
+    decisions.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (root / "passports" / "2026-201.json").write_text(
+        json.dumps({"data": {"отменяет": ["101"]}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    service = make_service(root)
+    assert service.order("2025-101").cancelled is False
+    assert service.order("2025-101-2").cancelled is False
+    assert service.stats()["cancelled_by_links"] == 0
+    assert any(
+        "Неоднозначная ссылка отмены" in warning
+        for warning in service.stats()["warnings"]
+    )

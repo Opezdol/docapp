@@ -29,7 +29,7 @@ def build(context: AppContext) -> OrdersContainer:
         logger.warning(
             "AI_API_KEY не задан: «Приказы» ответят ошибкой до настройки .env"
         )
-    # ORDERS_LLM_MODEL (1214) не меняет AI_LLM_MODEL «Чата» и других разделов.
+    # Qwen4/Venice закреплены настройками Orders, не меняя AI_LLM_MODEL «Чата».
     llm = LLMClient(replace(ai_config, llm_model=config.llm_model))
     return OrdersContainer(service=OrdersService(config, llm))
 

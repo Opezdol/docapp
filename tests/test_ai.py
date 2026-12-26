@@ -116,6 +116,7 @@ async def test_llm_complete_chat_sends_json_controls_and_keeps_usage():
         temperature=0.0,
         max_tokens=3000,
         reasoning_enabled=False,
+        provider="venice",
     )
 
     assert content == '{"ok": true}'
@@ -123,6 +124,7 @@ async def test_llm_complete_chat_sends_json_controls_and_keeps_usage():
     assert captured["payload"]["temperature"] == 0.0
     assert captured["payload"]["max_tokens"] == 3000
     assert captured["payload"]["reasoning"] == {"enabled": False}
+    assert captured["payload"]["provider"] == {"only": ["venice"]}
     assert client.last_usage == {"prompt_tokens": 20, "completion_tokens": 7}
     assert client.last_raw_usage["cost"] == 0.42
 

@@ -77,6 +77,7 @@ async def test_ask_sends_context_with_zero_temperature_and_no_reasoning():
         "max_tokens": 3000,
         "reasoning_enabled": False,
         "timeout": 30.0,
+        "provider": "venice",
     }
     prompt = fake.messages[0]["content"]
     assert "целевой гемоглобин" in prompt

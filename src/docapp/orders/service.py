@@ -8,7 +8,7 @@ import logging
 import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -70,6 +70,7 @@ class AnswerLLM(Protocol):
         max_tokens: int | None = None,
         reasoning_enabled: bool | None = None,
         timeout: float = 120.0,
+        provider: str | None = None,
     ) -> str: ...
 
 
@@ -86,6 +87,7 @@ class Snapshot:
     loaded_at: str
     errors: tuple[str, ...]
     card_index: BM25Index
+    warnings: tuple[str, ...] = ()
     pages: dict[str, tuple[Page, ...]] = field(default_factory=dict)
     page_index: BM25Index | None = None
     lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
@@ -118,6 +120,15 @@ def _truthy(value: object) -> bool:
 
 def _text(value: object) -> str:
     return str(value or "").strip()
+
+
+def _references(value: object) -> tuple[str, ...]:
+    """Список ссылок из паспорта: только строки, без догадок о структуре."""
+    if isinstance(value, list):
+        return tuple(_text(item) for item in value if _text(item))
+    if isinstance(value, str) and value.strip():
+        return (value.strip(),)
+    return ()
 
 
 def _first_heading(body: str) -> str:
@@ -202,6 +213,8 @@ def load_snapshot(root: Path) -> Snapshot:
     topics: dict[str, Topic] = {}
     docs: list[SearchDoc] = []
     card_parts: dict[str, list[str]] = {}
+    cancellation_refs: dict[str, tuple[str, ...]] = {}
+    cancelled_by_claims: dict[str, tuple[str, ...]] = {}
 
     for slug, decision in sorted(decisions.items()):
         if not isinstance(decision, dict) or decision.get("решение") != "вкл":
@@ -220,14 +233,20 @@ def load_snapshot(root: Path) -> Snapshot:
             continue
         meta, body = _frontmatter(raw)
         json_meta: dict = {}
+        json_data: dict = {}
         json_file = passport_file.with_suffix(".json")
         if json_file.exists():
             try:
                 data = json.loads(json_file.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and isinstance(data.get("meta"), dict):
-                    json_meta = data["meta"]
+                if isinstance(data, dict):
+                    if isinstance(data.get("meta"), dict):
+                        json_meta = data["meta"]
+                    if isinstance(data.get("data"), dict):
+                        json_data = data["data"]
             except (OSError, UnicodeError, ValueError):
                 errors.append(f"Не читается JSON паспорта {slug}")
+        cancellation_refs[slug] = _references(json_data.get("отменяет"))
+        cancelled_by_claims[slug] = _references(json_data.get("отменён_чем"))
         combined = {**json_meta, **meta}
         number = _text(combined.get("номер")) or slug.split("-", 1)[-1]
         order_date = _text(combined.get("дата"))
@@ -244,6 +263,7 @@ def load_snapshot(root: Path) -> Snapshot:
             pdf_path=pdf_path,
             cancelled=cancelled,
             cancelled_note=note if cancelled else "",
+            cancellation_source="decisions" if cancelled else "",
             dsp=_truthy(combined.get("дсп")),
             passport_body=body,
         )
@@ -260,6 +280,81 @@ def load_snapshot(root: Path) -> Snapshot:
                     order_slugs=(slug,),
                 )
             )
+
+    # Отмена может быть не отмечена в decisions.json, но прямо следовать из
+    # паспорта включённого приказа: поле data.отменяет. Сопоставляем только по
+    # номеру и дате (или однозначному номеру); неоднозначное не угадываем.
+    warnings: list[str] = []
+    by_number: dict[str, list[Order]] = {}
+    for order in orders.values():
+        by_number.setdefault(order.number, []).append(order)
+    linked_targets: dict[str, set[str]] = {}
+    for source_slug, refs in cancellation_refs.items():
+        source = orders.get(source_slug)
+        if source is None:
+            continue
+        for reference in refs:
+            parsed = parse_reference(reference)
+            if parsed is None:
+                warnings.append(
+                    f"Не разобрана ссылка отмены: {source.label} → {reference}"
+                )
+                continue
+            candidates = [
+                order
+                for order in by_number.get(parsed["number"], [])
+                if order.slug != source.slug
+            ]
+            if parsed["date"]:
+                candidates = [
+                    order for order in candidates if order.date == parsed["date"]
+                ]
+            elif parsed["year"]:
+                candidates = [
+                    order for order in candidates if order.year == parsed["year"]
+                ]
+            if not candidates:
+                continue
+            if len(candidates) > 1 and not parsed["date"]:
+                warnings.append(
+                    f"Неоднозначная ссылка отмены: {source.label} → {reference}"
+                )
+                continue
+            for target in candidates:
+                linked_targets.setdefault(target.slug, set()).add(source.slug)
+
+    for target_slug, source_slugs in linked_targets.items():
+        target = orders[target_slug]
+        labels = tuple(sorted(orders[slug].label for slug in source_slugs))
+        cancelling = "; ".join(labels)
+        if target.cancelled:
+            orders[target_slug] = replace(
+                target,
+                cancelled_by=tuple(dict.fromkeys((*target.cancelled_by, *labels))),
+            )
+        else:
+            orders[target_slug] = replace(
+                target,
+                cancelled=True,
+                cancelled_note=(
+                    f"Отменён приказом {cancelling} — по паспорту отменяющего приказа"
+                ),
+                cancelled_by=labels,
+                cancellation_source="passport",
+            )
+
+    # Явное поле паспорта «отменён_чем» тоже считается доказательством отмены.
+    for slug, refs in cancelled_by_claims.items():
+        order = orders.get(slug)
+        if order is None or not refs or order.cancelled:
+            continue
+        orders[slug] = replace(
+            order,
+            cancelled=True,
+            cancelled_note="Отменён: " + "; ".join(refs) + " — по паспорту приказа",
+            cancelled_by=refs,
+            cancellation_source="passport",
+        )
 
     topics_dir = root / "topics"
     for path in sorted(topics_dir.glob("*.md")) if topics_dir.is_dir() else []:
@@ -315,6 +410,7 @@ def load_snapshot(root: Path) -> Snapshot:
         },
         loaded_at=loaded_at,
         errors=tuple(errors),
+        warnings=tuple(warnings),
         card_index=BM25Index(docs),
     )
 
@@ -406,10 +502,14 @@ class OrdersService:
             "orders": len(orders),
             "active": sum(not order.cancelled for order in orders),
             "cancelled": sum(order.cancelled for order in orders),
+            "cancelled_by_links": sum(
+                order.cancellation_source == "passport" for order in orders
+            ),
             "topics": len(snapshot.topics),
             "sections": len(snapshot.docs),
             "loaded_at": snapshot.loaded_at,
             "errors": errors,
+            "warnings": list(snapshot.warnings),
             "error": errors[0] if errors else "",
         }
 
@@ -421,6 +521,18 @@ class OrdersService:
         return {
             "stats": self.stats(),
             "years": years,
+            "cancellations": [
+                {
+                    "slug": order.slug,
+                    "label": order.label,
+                    "note": order.cancelled_note,
+                    "source": order.cancellation_source,
+                }
+                for order in sorted(
+                    snapshot.orders.values(), key=lambda item: item.slug
+                )
+                if order.cancelled
+            ],
             "topics": [
                 {
                     "slug": topic.slug,
@@ -594,6 +706,9 @@ class OrdersService:
             "order_label": doc.title if doc.kind != "topic" else "",
             "page": doc.page,
             "cancelled": any(order.cancelled for order in orders),
+            "cancelled_note": next(
+                (order.cancelled_note for order in orders if order.cancelled), ""
+            ),
             "orders": [
                 {"slug": order.slug, "label": order.label, "cancelled": order.cancelled}
                 for order in orders
@@ -827,6 +942,7 @@ class OrdersService:
                     max_tokens=3000,
                     reasoning_enabled=False,
                     timeout=30.0,
+                    provider=self._config.llm_provider,
                 )
                 usage = getattr(self._llm, "last_raw_usage", None) or getattr(
                     self._llm, "last_usage", None

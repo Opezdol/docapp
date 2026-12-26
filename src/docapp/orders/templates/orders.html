@@ -17,11 +17,14 @@
   <div id="orders-banner" class="dc-banner" hidden></div>
   <div id="orders-status" class="orders-status {% if not meta.stats.available or not meta.stats.orders %}orders-status-warn{% endif %}">
     {% if meta.stats.available and meta.stats.orders %}
-    В корпусе: {{ meta.stats.orders }} приказов (действующих — {{ meta.stats.active }}, отменённых — {{ meta.stats.cancelled }}), тем — {{ meta.stats.topics }}.
+    В корпусе: {{ meta.stats.orders }} приказов (действующих — {{ meta.stats.active }}, отменённых — {{ meta.stats.cancelled }}{% if meta.stats.cancelled_by_links %}, из них по связям паспортов — {{ meta.stats.cancelled_by_links }}{% endif %}), тем — {{ meta.stats.topics }}.
     {% else %}
     Корпус пока не загружен{% if meta.stats.error %}: {{ meta.stats.error }}{% endif %}.
     {% endif %}
   </div>
+  {% if meta.stats.warnings %}
+  <div class="orders-warning">Проверка отмен: {{ meta.stats.warnings | join('; ') }}</div>
+  {% endif %}
 
   <div class="orders-tabs" role="tablist" aria-label="Разделы приказов">
     <button type="button" class="orders-tab active" data-view="ask">Спросить</button>

@@ -92,6 +92,7 @@ class LLMClient:
         max_tokens: int | None = None,
         reasoning_enabled: bool | None = None,
         timeout: float = 120.0,
+        provider: str | None = None,
     ) -> str:
         """Один нестриминговый ответ; для «Приказов» — строгий JSON.
 
@@ -113,6 +114,10 @@ class LLMClient:
             payload["max_tokens"] = max_tokens
         if reasoning_enabled is not None:
             payload["reasoning"] = {"enabled": bool(reasoning_enabled)}
+        if provider:
+            # Для RouterAI это жёсткий whitelist: fallback на другого провайдера
+            # (в частности, BytePlus) не произойдёт.
+            payload["provider"] = {"only": [provider]}
         async with httpx.AsyncClient(timeout=timeout, transport=self.transport) as client:
             resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code >= 400:

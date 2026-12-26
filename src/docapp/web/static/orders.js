@@ -49,7 +49,9 @@
       if (stats.available && stats.orders) {
         status.className = 'orders-status';
         status.textContent = 'В корпусе: ' + stats.orders + ' приказов (действующих — ' +
-          stats.active + ', отменённых — ' + stats.cancelled + '), тем — ' + stats.topics + '.';
+          stats.active + ', отменённых — ' + stats.cancelled +
+          (stats.cancelled_by_links ? ', из них по связям паспортов — ' + stats.cancelled_by_links : '') +
+          '), тем — ' + stats.topics + '.';
       } else {
         status.className = 'orders-status orders-status-warn';
         status.textContent = 'Корпус пока не загружен' +
@@ -126,7 +128,8 @@
     var kind = hit.kind === 'topic' ? 'тема' : (hit.kind === 'page' ? 'страница' : 'паспорт');
     var badges = '<span class="orders-badge">' + esc(kind) + '</span>';
     if (hit.status) badges += ' <span class="orders-topic-status">' + esc(hit.status) + '</span>';
-    if (hit.cancelled) badges += ' <span class="orders-badge orders-badge-cancelled">отменён</span>';
+    if (hit.cancelled) badges += ' <span class="orders-badge orders-badge-cancelled" title="' +
+      esc(hit.cancelled_note || '') + '">отменён</span>';
     if (hit.kind === 'page') badges += ' <span class="orders-badge">стр. ' + esc(hit.page) + '</span>';
     var title = hit.url
       ? '<a href="' + esc(hit.url) + '">' + esc(hit.title) + '</a>'
@@ -279,7 +282,8 @@
         !window.confirm('Перечитать корпус приказов из файлов?')) return;
     dc.apiFetch('/orders/api/reload', { method: 'POST' }).then(function (data) {
       if (data) {
-        banner('База перечитана: приказов — ' + (data.orders || 0) + '.', 'ok');
+        banner('База перечитана: приказов — ' + (data.orders || 0) +
+          ', отмен по связям паспортов — ' + (data.cancelled_by_links || 0) + '.', 'ok');
         loadMeta();
         loadTopics();
       }
