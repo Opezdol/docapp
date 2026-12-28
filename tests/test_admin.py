@@ -485,3 +485,81 @@ class TestSections:
         _login(client, "vera", "vera_pass")
         # Старшая сестра не имеет доступа к панели — смотрим через её меню.
         assert 'href="/needs"' not in client.get("/", headers={"accept": "text/html"}).text
+
+
+class TestEditorGrantAndSearch:
+    """Грант «Редактор» и поиск по фамилии в панели (ADR-0047)."""
+
+    def test_head_finds_staff_by_last_name(self, panel):
+        client, _ = panel
+        _login_head(client)
+        page = client.get("/admin", params={"q": "иван"})
+        assert page.status_code == 200
+        assert "Иванов" in page.text
+        assert "Сидорова" not in page.text
+        assert 'value="иван"' in page.text
+
+        nothing = client.get("/admin", params={"q": "нет такого"})
+        assert nothing.status_code == 200
+        assert "никого не найдено" in nothing.text.lower()
+
+    def test_editor_grant_gives_orders_access_and_revoke_takes_it(self, panel):
+        client, ids = panel
+        _login_head(client)
+        doctor_id = ids["doctor"].id
+
+        grant = client.post(f"/admin/employee/{doctor_id}/editor", data={"editor": "1"})
+        assert grant.status_code == 303
+        granted = client.app.state.employees.get_by_id(doctor_id)
+        assert granted.grants == ("editor",)
+        assert any(
+            row["employee_id"] == doctor_id
+            for row in client.app.state.employees.editor_grants()
+        )
+
+        assert _login(client, "ivanov", "secret").status_code == 303
+        assert client.get("/orders").status_code == 200
+        assert "История" in client.get("/orders").text
+        assert client.get("/orders/api/history").status_code == 200
+        assert client.get("/orders/api/stats").status_code == 200
+        client.post("/logout")
+
+        _login_head(client)
+        revoke = client.post(
+            f"/admin/employee/{doctor_id}/editor", data={"editor": "0"}
+        )
+        assert revoke.status_code == 303
+        assert client.app.state.employees.get_by_id(doctor_id).grants == ()
+
+        assert _login(client, "ivanov", "secret").status_code == 303
+        assert client.get("/orders").status_code == 403
+        assert client.get("/orders/api/history").status_code == 403
+        assert client.get("/orders/api/stats").status_code == 403
+
+    def test_employee_page_has_editor_switch_and_hint_without_login(self, panel):
+        client, ids = panel
+        _login_head(client)
+
+        page = client.get(f"/admin/employee/{ids['doctor'].id}")
+        assert page.status_code == 200
+        assert 'name="editor"' in page.text
+        assert "Грант «Редактор»" in page.text
+        assert 'action="/admin/employee/%s/editor"' % ids["doctor"].id in page.text
+
+        no_account = ids["no_account"]
+        blocked = client.post(
+            f"/admin/employee/{no_account.id}/editor", data={"editor": "1"}
+        )
+        assert blocked.status_code == 303
+        assert client.app.state.employees.get_by_id(no_account.id).grants == ()
+        page = client.get(f"/admin/employee/{no_account.id}")
+        assert "не даст входа" in page.text
+
+    def test_only_head_can_change_grant(self, panel):
+        client, ids = panel
+        assert _login(client, "ivanov", "secret").status_code == 303
+        response = client.post(
+            f"/admin/employee/{ids['nurse'].id}/editor", data={"editor": "1"}
+        )
+        assert response.status_code == 403
+        assert client.app.state.employees.get_by_id(ids["nurse"].id).grants == ()

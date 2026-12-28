@@ -192,3 +192,97 @@
 }
 .orders-passport table { border-collapse: collapse; }
 .orders-passport td, .orders-passport th { border: 1px solid #dce3ed; padding: 4px 6px; }
+
+/* История, комментарии и статистика (ADR-0047). */
+.orders-history-filters {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 860px) {
+  .orders-history-filters { grid-template-columns: 1fr 1fr 1.4fr 1.1fr 1.3fr; }
+  .orders-history-filters .orders-check { padding-bottom: 0; align-self: end; }
+}
+
+#orders-history-form .orders-question-row { margin-top: 10px; }
+#orders-history-form .orders-question-row button { flex: 0 0 auto; }
+
+.orders-history-card {
+  border: 1px solid #e3e8ef;
+  border-radius: 10px;
+  padding: 12px;
+  margin: 12px 0;
+  background: #fff;
+}
+
+.orders-history-card h3 { margin: 6px 0; font-size: 1rem; }
+.orders-history-card h4 { margin: 12px 0 6px; font-size: 0.9rem; }
+
+.orders-history-citations { margin-top: 8px; font-size: 0.9rem; }
+.orders-history-citations summary { cursor: pointer; font-weight: 600; color: #1565c0; }
+
+.orders-comments {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.orders-comment {
+  border-left: 3px solid #c5d3e6;
+  background: #f7f9fc;
+  border-radius: 6px;
+  padding: 7px 9px;
+  margin: 6px 0;
+}
+
+.orders-comment-meta { font-size: 0.8rem; color: #556; }
+.orders-comment-text { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.orders-comment-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #e3e8ef;
+}
+
+.orders-comment-form textarea,
+.orders-comment-form select { width: 100%; box-sizing: border-box; }
+.orders-comment-form .orders-label { margin: 0; }
+.orders-comment-form button { align-self: flex-start; }
+
+#orders-stats-form .orders-question-row { align-items: center; }
+#orders-stats-form .orders-label { margin: 0; white-space: nowrap; }
+#orders-stats-form input[type="month"] { max-width: 220px; }
+
+.orders-stats-head { margin: 14px 0 8px; }
+.orders-stats-head h2 { margin: 0 0 2px; font-size: 1.15rem; }
+
+.orders-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 10px 0 16px;
+}
+
+.orders-stat {
+  border: 1px solid #e3e8ef;
+  border-radius: 8px;
+  padding: 9px 10px;
+  background: #f7f9fc;
+}
+
+.orders-stat-value { font-size: 1.25rem; font-weight: 700; line-height: 1.2; }
+.orders-stat-label { margin-top: 3px; font-size: 0.8rem; color: #556; }
+.orders-stat-note { margin-top: 2px; font-size: 0.75rem; color: #778; }
+
+.orders-table-wrap { overflow-x: auto; margin-bottom: 12px; }
+.orders-stats-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+.orders-stats-table th,
+.orders-stats-table td {
+  border-bottom: 1px solid #e3e8ef;
+  padding: 6px 8px;
+  text-align: left;
+  white-space: nowrap;
+}
+.orders-stats-table th { color: #667; font-weight: 600; }

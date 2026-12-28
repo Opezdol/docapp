@@ -102,3 +102,13 @@
   color: #999;
   font-size: 0.8rem;
 }
+
+/* Поиск по фамилии и грант «Редактор» (ADR-0047). */
+.admin-search { margin: 8px 0 2px; }
+.admin-search label { display: block; font-size: 0.82rem; color: #555; margin-bottom: 4px; }
+.admin-search-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.admin-search-row input[type="search"] { flex: 1 1 220px; min-width: 0; }
+
+.admin-grant-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.admin-switch { display: inline-flex; gap: 8px; align-items: center; font-weight: 600; }
+.admin-switch input { width: auto; min-height: 0; }

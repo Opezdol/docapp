@@ -76,8 +76,8 @@ def compendium_page(request: Request):
             "user": user,
             "flash": None,
             "stats": _service(request).stats(),
-            "is_curator": access.has(user.role, access.WIKI_CURATE),
-            "is_head": access.has(user.role, access.WIKI_SETTINGS),
+            "is_curator": access.has(user, access.WIKI_CURATE),
+            "is_head": access.has(user, access.WIKI_SETTINGS),
         },
     )
 
@@ -98,7 +98,7 @@ async def ask_question(request: Request):
 
     async def gen():
         try:
-            async for evt in service.ask(user.id, conversation_id, question, role=user.role):
+            async for evt in service.ask(user.id, conversation_id, question, role=user):
                 if evt["type"] == "done":
                     evt["conversation_id"] = conversation_id
                 yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
@@ -177,7 +177,7 @@ async def upload_sources(request: Request, files: list[UploadFile] = File(...)):
     service = _service(request)
     saved = []
     for name, data in payloads:
-        src = service.add_source(user.id, user.role, name, data)
+        src = service.add_source(user.id, user, name, data)
         saved.append(src)
         threading.Thread(target=service.run_ocr, args=(src["id"],), daemon=True).start()
     return {"ok": True, "saved": len(saved), "sources": saved}
@@ -188,7 +188,7 @@ def source_delete(request: Request, source_id: int):
     user = _api_user(request)
     _require_curator(user)
     try:
-        _service(request).delete_source(source_id, user.role)
+        _service(request).delete_source(source_id, user)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=404)
     return {"ok": True}
@@ -215,7 +215,7 @@ def article_page(request: Request, article_id: int):
         return RedirectResponse("/login", status_code=303)
     _require_not_nurse(user)
     service = _service(request)
-    is_curator = access.has(user.role, access.WIKI_CURATE)
+    is_curator = access.has(user, access.WIKI_CURATE)
     article = service.article(article_id) if is_curator else service.article_public(article_id)
     if article is None:
         return HTMLResponse("Статья не найдена", status_code=404)
@@ -241,7 +241,7 @@ async def article_save(request: Request):
     article_id = body.get("article_id") or None
     try:
         article = _service(request).save_article(
-            user.id, user.role, article_id,
+            user.id, user, article_id,
             str(body.get("body_md") or ""),
             str(body.get("change_note") or ""),
             body.get("source_links"),
@@ -271,7 +271,7 @@ async def article_edit(request: Request, article_id: int):
     body_md = str(form.get("body_md") or "")
     change_note = str(form.get("change_note") or "")
     try:
-        _service(request).save_article(user.id, user.role, article_id, body_md, change_note)
+        _service(request).save_article(user.id, user, article_id, body_md, change_note)
     except ValueError as exc:
         request.session["flash"] = str(exc)
     return RedirectResponse(f"/wiki/articles/{article_id}", status_code=303)
@@ -282,7 +282,7 @@ def article_publish(request: Request, article_id: int):
     user = _api_user(request)
     _require_curator(user)
     try:
-        article = _service(request).publish(user.id, user.role, article_id)
+        article = _service(request).publish(user.id, user, article_id)
     except WikiForbidden as exc:
         return JSONResponse({"error": str(exc)}, status_code=403)
     except ValueError as exc:
@@ -295,7 +295,7 @@ def article_unpublish(request: Request, article_id: int):
     user = _api_user(request)
     _require_curator(user)
     try:
-        article = _service(request).unpublish(user.id, user.role, article_id)
+        article = _service(request).unpublish(user.id, user, article_id)
     except WikiForbidden as exc:
         return JSONResponse({"error": str(exc)}, status_code=403)
     except ValueError as exc:
@@ -308,7 +308,7 @@ def article_delete(request: Request, article_id: int):
     user = _api_user(request)
     _require_curator(user)
     try:
-        _service(request).delete_article(user.id, user.role, article_id)
+        _service(request).delete_article(user.id, user, article_id)
     except WikiForbidden as exc:
         return JSONResponse({"error": str(exc)}, status_code=403)
     except ValueError as exc:

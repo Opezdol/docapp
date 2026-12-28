@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from docapp.domain.employee import DOCTOR, EDITOR, HEAD, NURSE
+from docapp.domain.employee import DOCTOR, EDITOR, HEAD, NURSE, Employee
 from docapp.wiki.service import DEFAULT_SYSTEM_PROMPT, WikiForbidden, WikiService
 from docapp.wiki.store import SqliteWikiStore
 from factories import make_db
@@ -49,7 +49,7 @@ async def test_ask_streams_and_saves(store):
     service = make_service(store)
     add_published_article(service)
 
-    events = [e async for e in service.ask(1, "c1", "какая доза атропина?", role=DOCTOR)]
+    events = [e async for e in service.ask(1, "c1", "какая доза атропина?", role=HEAD)]
     deltas = "".join(e["text"] for e in events if e["type"] == "delta")
     assert deltas == "Ответ"
     done = [e for e in events if e["type"] == "done"][0]
@@ -63,10 +63,18 @@ async def test_ask_streams_and_saves(store):
 @pytest.mark.asyncio
 async def test_ask_empty_index(store):
     service = make_service(store)
-    events = [e async for e in service.ask(1, "c1", "вопрос", role=DOCTOR)]
+    events = [e async for e in service.ask(1, "c1", "вопрос", role=HEAD)]
     deltas = [e["text"] for e in events if e["type"] == "delta"]
     assert any("нет опубликованных статей" in d for d in deltas)
     assert store.list_messages("c1") == []
+
+
+@pytest.mark.asyncio
+async def test_ask_doctor_forbidden(store):
+    service = make_service(store)
+    with pytest.raises(WikiForbidden):
+        async for _ in service.ask(1, "c1", "вопрос", role=DOCTOR):
+            pass
 
 
 @pytest.mark.asyncio
@@ -122,6 +130,18 @@ def test_editor_can_curate_doctor_cannot(store):
     service.save_article(1, EDITOR, None, "# A\nТекст")  # редактор может
     with pytest.raises(WikiForbidden):
         service.save_article(1, DOCTOR, None, "# B\nТекст")
+
+
+def test_doctor_with_editor_grant_can_curate_wiki(store):
+    """Права проверяются по пользователю: грант добавляет права редактора."""
+    service = make_service(store)
+    granted = Employee(
+        last_name="Тестов", first_name="Врач", role=DOCTOR, id=1, grants=("editor",)
+    )
+    article = service.save_article(1, granted, None, "# Грант\nТекст")
+    assert article["status"] == "draft"
+    service.publish(1, granted, article["id"])
+    assert service.article(article["id"])["status"] == "published"
     with pytest.raises(WikiForbidden):
         service.save_article(1, NURSE, None, "# C\nТекст")
 

@@ -95,6 +95,12 @@ class EmployeesInterface(Protocol):
 
     def set_password(self, employee_id: int, password_hash: str) -> None: ...
 
+    def grant_editor(self, employee_id: int, actor: Employee | None) -> None: ...
+
+    def revoke_editor(self, employee_id: int, actor: Employee | None = None) -> None: ...
+
+    def editor_grants(self) -> list[dict]: ...
+
 
 class AdminService:
     """Сотрудники в панели заведующего."""
@@ -107,12 +113,26 @@ class AdminService:
 
     # ── чтение ──────────────────────────────────────────────────────
 
-    def staff(self, *, show_dismissed: bool = False) -> list[Employee]:
-        """Сотрудники для списка: по умолчанию только работающие."""
+    def staff(
+        self, *, show_dismissed: bool = False, query: str = ""
+    ) -> list[Employee]:
+        """Сотрудники для списка: по умолчанию только работающие.
+
+        `query` — поиск по фамилии (без учёта регистра и разницы «ё/е»): его
+        просит панель заведующего, чтобы быстро найти врача для гранта
+        «Редактор» (ADR-0047). Пустой запрос возвращает всех.
+        """
         people = self._employees.list_all()
-        if show_dismissed:
+        if not show_dismissed:
+            people = [person for person in people if person.active]
+        needle = query.strip().casefold().replace("ё", "е")
+        if not needle:
             return people
-        return [person for person in people if person.active]
+        return [
+            person
+            for person in people
+            if needle in person.last_name.casefold().replace("ё", "е")
+        ]
 
     def get(self, employee_id: int) -> Employee:
         employee = self._employees.get_by_id(employee_id)
@@ -252,6 +272,35 @@ class AdminService:
         password = generate_password()
         self._employees.set_password(employee_id, hash_password(password))
         return password
+
+    # ── грант «Редактор» (ADR-0047) ─────────────────────────────────
+
+    def grant_editor(self, *, actor: Employee, employee_id: int) -> Employee:
+        """Выдать грант «Редактор»; без логина он не даст входа — подсказка."""
+        target = self.get(employee_id)
+        if not target.login:
+            raise PanelError(
+                "У сотрудника нет логина: без учётной записи грант «Редактор» "
+                "не даст входа. Сначала задайте логин."
+            )
+        try:
+            self._employees.grant_editor(employee_id, actor)
+        except (KeyError, ValueError) as exc:
+            raise PanelError(str(exc)) from exc
+        return self.get(employee_id)
+
+    def revoke_editor(self, *, actor: Employee, employee_id: int) -> Employee:
+        """Снять грант «Редактор»: доступ пропадает сразу, роль остаётся."""
+        target = self.get(employee_id)
+        try:
+            self._employees.revoke_editor(employee_id, actor)
+        except (KeyError, ValueError) as exc:
+            raise PanelError(str(exc)) from exc
+        return target
+
+    def editor_grants(self) -> list[dict]:
+        """Выданные гранты «Редактор» — кто, кем и когда (ADR-0047)."""
+        return self._employees.editor_grants()
 
     # ── разделы ─────────────────────────────────────────────────────
 

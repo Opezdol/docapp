@@ -159,7 +159,7 @@ def _render(request: Request, user: Employee, template: str, context: dict,
     context.setdefault("user", user)
     context.setdefault("flash", request.session.pop("flash", None))
     context.setdefault(
-        "can_manage", access.has(user.role, access.INVENTORY_MANAGE)
+        "can_manage", access.has(user, access.INVENTORY_MANAGE)
     )
     return TEMPLATES.TemplateResponse(
         request, template, context, status_code=status_code
@@ -700,7 +700,7 @@ def register_search(request: Request):
     user = access.current_user(request)
     if user is None:
         return JSONResponse({"error": "Требуется вход"}, status_code=401)
-    if not access.has(user.role, access.INVENTORY_MANAGE):
+    if not access.has(user, access.INVENTORY_MANAGE):
         return JSONResponse({"error": "Нет доступа"}, status_code=403)
     service = _service(request)
     params = request.query_params

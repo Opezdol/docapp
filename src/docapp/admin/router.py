@@ -49,8 +49,8 @@ def _common_context(request: Request, user: Employee) -> dict:
         "flash": request.session.pop("flash", None),
         # Вкладки рисуются по правам, а не по роли: старшая видит только
         # «Препараты» (переход в редактор каталога, ADR-0040).
-        "can_staff": access.has(user.role, access.ADMIN_STAFF),
-        "can_catalog": access.has(user.role, access.NEEDS_CATALOG),
+        "can_staff": access.has(user, access.ADMIN_STAFF),
+        "can_catalog": access.has(user, access.NEEDS_CATALOG),
     }
 
 
@@ -67,6 +67,7 @@ def _render_catalog_tab(request: Request, user: Employee):
             "new_login": None,
             "new_password": None,
             "form": {},
+            "query": "",
         }
     )
     return TEMPLATES.TemplateResponse(request, "admin.html", context)
@@ -84,6 +85,7 @@ def _render_staff(
 ):
     """Страница панели: вкладка «Сотрудники» или «Разделы»."""
     show_dismissed = request.query_params.get("all") == "1"
+    query = request.query_params.get("q", "").strip()
     tab = request.query_params.get("tab", "staff")
     tab = tab if tab in {"staff", "sections"} else "staff"
     service = _service(request)
@@ -91,9 +93,10 @@ def _render_staff(
     context.update(
         {
             "tab": tab,
-            "staff": service.staff(show_dismissed=show_dismissed),
+            "staff": service.staff(show_dismissed=show_dismissed, query=query),
             "sections": service.sections(),
             "show_dismissed": show_dismissed,
+            "query": query,
             "error": error,
             "new_login": new_login,
             "new_password": new_password,
@@ -123,6 +126,7 @@ def _render_employee(
             "error": error,
             "new_password": new_password,
             "form": form or {},
+            "has_editor": "editor" in employee.grants,
         }
     )
     return TEMPLATES.TemplateResponse(
@@ -139,7 +143,7 @@ def page(request: Request):
     user = _page_user(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    if not access.has(user.role, access.ADMIN_STAFF):
+    if not access.has(user, access.ADMIN_STAFF):
         # Панель старшей: сотрудники и разделы ему недоступны, в панели только
         # вкладка «Препараты» — она ведёт в редактор каталога (ADR-0040).
         return _render_catalog_tab(request, user)
@@ -279,6 +283,34 @@ def reset_password(request: Request, employee_id: int):
     return _render_employee(
         request, user, service.get(employee_id), new_password=password
     )
+
+
+@router.post("/employee/{employee_id}/editor")
+def set_editor(
+    request: Request,
+    employee_id: int,
+    editor: Annotated[int, Form()] = 0,
+):
+    """Переключатель гранта «Редактор» (ADR-0047).
+
+    Галочка в форме карточки: отмечена — грант выдан, снята — отозван. Роль
+    врача при этом не меняется; грант лишь добавляет права редактора.
+    """
+    user = _page_user(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    access.ensure(user, access.ADMIN_STAFF)
+    service = _service(request)
+    try:
+        if editor:
+            saved = service.grant_editor(actor=user, employee_id=employee_id)
+            request.session["flash"] = f"Грант «Редактор» выдан: {saved.full_name}"
+        else:
+            saved = service.revoke_editor(actor=user, employee_id=employee_id)
+            request.session["flash"] = f"Грант «Редактор» снят: {saved.full_name}"
+    except PanelError as exc:
+        request.session["flash"] = str(exc)
+    return RedirectResponse(f"/admin/employee/{employee_id}", status_code=303)
 
 
 @router.post("/section/{module}")

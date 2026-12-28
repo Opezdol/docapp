@@ -27,9 +27,13 @@
   {% endif %}
 
   <div class="orders-tabs" role="tablist" aria-label="Разделы приказов">
-    <button type="button" class="orders-tab active" data-view="ask">Спросить</button>
+    <button type="button" class="orders-tab active" data-view="ask">Вопрос</button>
     <button type="button" class="orders-tab" data-view="search">Поиск</button>
     <button type="button" class="orders-tab" data-view="topics">Темы</button>
+    {% if can_curate %}
+    <button type="button" class="orders-tab" data-view="history">История</button>
+    <button type="button" class="orders-tab" data-view="stats">Статистика</button>
+    {% endif %}
   </div>
 
   <section id="orders-view-ask" class="orders-view" aria-label="Вопрос по приказам">
@@ -86,12 +90,64 @@
   <section id="orders-view-topics" class="orders-view" aria-label="Темы приказов" hidden>
     <div id="orders-topics-list"><p class="hint">Загрузка тем…</p></div>
   </section>
+
+  {% if can_curate %}
+  <section id="orders-view-history" class="orders-view" aria-label="История ответов" hidden>
+    <form id="orders-history-form" autocomplete="off">
+      <div class="orders-filters orders-history-filters">
+        <label>С даты
+          <input type="date" id="orders-history-from">
+        </label>
+        <label>По дату
+          <input type="date" id="orders-history-to">
+        </label>
+        <label>Сотрудник
+          <select id="orders-history-employee">
+            <option value="">Все сотрудники</option>
+            {% for employee in staff %}
+            <option value="{{ employee.id }}">{{ employee.name }}{% if not employee.active %} (уволен){% endif %}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="orders-check">
+          <input type="checkbox" id="orders-history-comments">
+          <span>Только с комментариями</span>
+        </label>
+        <label class="orders-check">
+          <input type="checkbox" id="orders-history-error">
+          <span>Только с меткой «ошибка»</span>
+        </label>
+      </div>
+      <div class="orders-question-row">
+        <button type="submit" class="primary">Показать историю</button>
+        <button type="button" id="orders-history-reset" class="btn">Сбросить фильтры</button>
+      </div>
+    </form>
+    <p class="hint">Последние 50 ответов, включая отказы «в корпусе нет» и ошибки. Комментарии оставляют заведующий и редакторы.</p>
+    <div id="orders-history-summary" class="hint"></div>
+    <div id="orders-history-list"></div>
+  </section>
+
+  <section id="orders-view-stats" class="orders-view" aria-label="Статистика приказов" hidden>
+    <form id="orders-stats-form" autocomplete="off">
+      <div class="orders-question-row">
+        <label class="orders-label" for="orders-stats-month">Месяц</label>
+        <input type="month" id="orders-stats-month" value="{{ current_month }}">
+        <button type="submit" class="primary">Показать</button>
+      </div>
+    </form>
+    <p class="hint">По умолчанию — текущий месяц. Стоимость берётся из usage RouterAI; если её нет в ответе, в сумму она не входит.</p>
+    <div id="orders-stats-result"><p class="hint">Загрузка статистики…</p></div>
+  </section>
+  {% endif %}
 </div>
 
 <script>
   window.ORDERS = {
     isHead: {{ 'true' if is_head else 'false' }},
-    hasCorpus: {{ 'true' if meta.stats.available and meta.stats.orders else 'false' }}
+    hasCorpus: {{ 'true' if meta.stats.available and meta.stats.orders else 'false' }},
+    canCurate: {{ 'true' if can_curate else 'false' }},
+    currentMonth: {{ current_month|tojson }}
   };
 </script>
 <script src="/static/orders.js?v={{ git_revision }}"></script>

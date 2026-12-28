@@ -105,11 +105,23 @@
 
 <div class="card">
   <h2>Сотрудники ({{ staff|length }})</h2>
+  <form method="get" action="/admin" class="admin-search">
+    <label for="admin-search-q">Поиск по фамилии</label>
+    <div class="admin-search-row">
+      <input type="search" id="admin-search-q" name="q" value="{{ query or '' }}"
+             placeholder="Например: Иванова">
+      {% if show_dismissed %}<input type="hidden" name="all" value="1">{% endif %}
+      <button type="submit" class="btn">Найти</button>
+      {% if query %}
+      <a class="btn" href="/admin{% if show_dismissed %}?all=1{% endif %}">Сбросить</a>
+      {% endif %}
+    </div>
+  </form>
   <p class="hint">
     {% if show_dismissed %}
-    <a href="/admin">скрыть уволенных</a>
+    <a href="/admin{% if query %}?q={{ query|urlencode }}{% endif %}">скрыть уволенных</a>
     {% else %}
-    <a href="/admin?all=1">показать уволенных</a>
+    <a href="/admin?all=1{% if query %}&q={{ query|urlencode }}{% endif %}">показать уволенных</a>
     {% endif %}
   </p>
 
@@ -120,6 +132,7 @@
         <tr>
           <th>ФИО</th>
           <th>Роль</th>
+          <th>Редактор</th>
           <th>Логин</th>
           <th>Бухгалтерия</th>
           <th></th>
@@ -133,6 +146,7 @@
             {% if not employee.active %}<span class="tag">уволен</span>{% endif %}
           </td>
           <td>{{ role_labels[employee.role] }}</td>
+          <td>{% if 'editor' in employee.grants %}<span class="tag">редактор</span>{% else %}—{% endif %}</td>
           <td>{{ employee.login or '—' }}</td>
           <td>{{ employee.buh_id or '—' }}</td>
           <td class="admin-actions">
@@ -157,7 +171,9 @@
     </table>
   </div>
   {% else %}
-  <p class="empty">Сотрудников нет.</p>
+  <p class="empty">
+    {% if query %}По фамилии «{{ query }}» никого не найдено.{% else %}Сотрудников нет.{% endif %}
+  </p>
   {% endif %}
 </div>
 {% endif %}

@@ -51,14 +51,16 @@ class FakeLLM:
 
 def _seed(db_path) -> None:
     with SqliteEmployeeStore(db_path) as store:
+        people = {}
         for role, login, password in (
             (DOCTOR, "doc", "docpass"),
+            (DOCTOR, "plain", "plainpass"),
             (HEAD, "head", "headpass"),
             (EDITOR, "editor", "editorpass"),
             (NURSE, "nurse", "nursepass"),
             (HEAD_NURSE, "headnurse", "headnursepass"),
         ):
-            store.add(
+            people[login] = store.add(
                 Employee(
                     last_name="Тестов",
                     first_name=login,
@@ -67,6 +69,8 @@ def _seed(db_path) -> None:
                     password_hash=hash_password(password),
                 )
             )
+        # Врач с грантом «Редактор»: роль остаётся doctor, права — как у редактора.
+        store.grant_editor(people["doc"].id, people["head"])
 
 
 @pytest.fixture
@@ -79,9 +83,15 @@ def orders_env(tmp_path, monkeypatch):
     app = create_app(db_path=db_path, secret="test-secret")
     fake = FakeLLM()
     container = app.state.containers["orders"]
+    original = container.service
     app.state.containers["orders"] = replace(
         container,
-        service=OrdersService(OrdersConfig(corpus_dir=root), llm=fake),
+        service=OrdersService(
+            OrdersConfig(corpus_dir=root),
+            llm=fake,
+            store=original._store,
+            employees=original._employees,
+        ),
     )
     with TestClient(app, follow_redirects=False) as client:
         yield client, fake, root
@@ -107,7 +117,9 @@ class TestPageAccess:
             ("editor", "editorpass"),
         ],
     )
-    def test_doctor_head_editor_can_open_page(self, orders_env, login_name, password):
+    def test_doctor_with_grant_head_editor_can_open_page(
+        self, orders_env, login_name, password
+    ):
         client, _, _ = orders_env
         login(client, login_name, password)
         response = client.get("/orders")
@@ -115,7 +127,34 @@ class TestPageAccess:
         assert "Приказы" in response.text
         assert "Поиск" in response.text
         assert "Темы" in response.text
+        assert "История" in response.text
+        assert "Статистика" in response.text
+        assert 'id="orders-history-form"' in response.text
+        assert 'id="orders-history-comments"' in response.text
+        assert 'id="orders-history-error"' in response.text
+        assert 'id="orders-stats-month"' in response.text
         assert "/static/orders.js" in response.text
+
+    def test_doctor_without_grant_is_forbidden(self, orders_env):
+        client, _, _ = orders_env
+        login(client, "plain", "plainpass")
+        assert client.get("/orders").status_code == 403
+        assert client.get("/orders/api/meta").status_code == 403
+        assert client.get("/orders/api/search?q=гемоглобин").status_code == 403
+        assert client.get("/orders/api/history").status_code == 403
+        assert client.get("/orders/api/stats").status_code == 403
+        assert client.post("/orders/ask", json={"question": "гемоглобин"}).status_code == 403
+
+    def test_revoked_grant_closes_access_immediately(self, orders_env):
+        """Снятый грант действует сразу: сессия та же, а права уже нет."""
+        client, _, _ = orders_env
+        login(client, "doc", "docpass")
+        assert client.get("/orders").status_code == 200
+        doctor = client.app.state.employees.get_by_login("doc")
+        client.app.state.employees.revoke_editor(doctor.id, None)
+        assert client.get("/orders").status_code == 403
+        assert client.get("/orders/api/history").status_code == 403
+        assert client.get("/orders/api/stats").status_code == 403
 
     @pytest.mark.parametrize(
         "login_name,password",
@@ -263,3 +302,161 @@ class TestAsk:
         response = client.post("/orders/ask", json={"question": "целевой гемоглобин"})
         assert response.status_code == 502
         assert "ответ" in response.json()["detail"].lower()
+
+
+class TestHistory:
+    def test_every_ask_is_recorded_with_usage_and_citations(self, orders_env):
+        client, _, _ = orders_env
+        login(client, "doc", "docpass")
+        assert client.post(
+            "/orders/ask", json={"question": "целевой гемоглобин"}
+        ).status_code == 200
+
+        response = client.get("/orders/api/history")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total"] == 1
+        item = data["items"][0]
+        assert item["question"] == "целевой гемоглобин"
+        assert item["in_corpus"] is True
+        assert item["defect"] is False
+        assert item["prompt_tokens"] == 10
+        assert item["completion_tokens"] == 5
+        assert item["cost_rub"] == pytest.approx(0.1)
+        assert item["latency_ms"] is not None
+        assert item["model"] and item["provider"] == "venice"
+        assert item["employee"] == "Тестов doc"
+        assert item["citations"][0]["цитата"]
+        assert item["citations"][0]["цитата_проверена"] is True
+
+    def test_refusal_is_recorded_as_in_corpus_false(self, orders_env):
+        client, fake, _ = orders_env
+        login(client, "doc", "docpass")
+        response = client.post(
+            "/orders/ask", json={"question": "совершенно неизвестный термин"}
+        )
+        assert response.status_code == 200
+        assert fake.calls == 0
+        item = client.get("/orders/api/history").json()["items"][0]
+        assert item["in_corpus"] is False
+        assert item["answer"] == "В корпусе ответа нет."
+        assert item["error"] is None
+        assert item["cost_rub"] is None
+        assert item["citations"] == []
+
+    def test_llm_json_error_is_recorded_even_though_api_returns_502(self, orders_env):
+        client, fake, _ = orders_env
+        fake.content = "не JSON"
+        login(client, "doc", "docpass")
+        response = client.post(
+            "/orders/ask", json={"question": "целевой гемоглобин"}
+        )
+        assert response.status_code == 502
+        item = client.get("/orders/api/history").json()["items"][0]
+        assert item["in_corpus"] is False
+        assert item["error"]
+        assert item["answer"] == ""
+        assert item["prompt_tokens"] == 10
+        assert item["cost_rub"] == pytest.approx(0.1)
+
+    def test_comment_is_stored_and_filters_work(self, orders_env):
+        client, _, _ = orders_env
+        login(client, "doc", "docpass")
+        assert client.post(
+            "/orders/ask", json={"question": "целевой гемоглобин"}
+        ).status_code == 200
+        item = client.get("/orders/api/history").json()["items"][0]
+        answer_id = item["id"]
+
+        bad = client.post(
+            f"/orders/api/history/{answer_id}/comments",
+            json={"text": "   ", "mark": ""},
+        )
+        assert bad.status_code == 400
+        bad_mark = client.post(
+            f"/orders/api/history/{answer_id}/comments",
+            json={"text": "Текст", "mark": "неизвестно"},
+        )
+        assert bad_mark.status_code == 400
+        assert client.post(
+            "/orders/api/history/99999/comments",
+            json={"text": "Текст", "mark": ""},
+        ).status_code == 404
+        assert client.get("/orders/api/history/99999").status_code == 404
+
+        first = client.post(
+            f"/orders/api/history/{answer_id}/comments",
+            json={"text": "Ответ неточный", "mark": "неточно"},
+        )
+        assert first.status_code == 200
+        assert first.json()["comment"]["mark"] == "неточно"
+        second = client.post(
+            f"/orders/api/answers/{answer_id}/comments",
+            json={"text": "Это ошибка", "mark": "ошибка"},
+        )
+        assert second.status_code == 200
+
+        item = client.get("/orders/api/history").json()["items"][0]
+        assert item["comment_count"] == 2
+        assert item["last_mark"] == "ошибка"
+        assert [c["text"] for c in item["comments"]] == [
+            "Ответ неточный",
+            "Это ошибка",
+        ]
+        assert item["comments"][0]["employee"] == "Тестов doc"
+        assert item["last_mark"] == item["comments"][-1]["mark"]
+
+        assert client.get(
+            "/orders/api/history", params={"has_comments": "true"}
+        ).json()["total"] == 1
+        assert client.get(
+            "/orders/api/history", params={"mark": "ошибка"}
+        ).json()["total"] == 1
+        assert client.get(
+            "/orders/api/history", params={"mark": "ok"}
+        ).json()["total"] == 0
+        assert client.get("/orders/api/history", params={"employee_id": 99999}).json()[
+            "total"
+        ] == 0
+        assert client.get(
+            "/orders/api/history", params={"date_from": "2999-01-01"}
+        ).json()["total"] == 0
+
+    def test_statistics_endpoint_returns_month_and_sums(self, orders_env):
+        client, _, _ = orders_env
+        login(client, "doc", "docpass")
+        assert client.post(
+            "/orders/ask", json={"question": "целевой гемоглобин"}
+        ).status_code == 200
+        item = client.get("/orders/api/history").json()["items"][0]
+        month = item["created_at"][:7]
+
+        response = client.get("/orders/api/stats", params={"month": month})
+        assert response.status_code == 200
+        stats = response.json()
+        assert stats["month"] == month
+        assert stats["questions"] == 1
+        assert stats["unique_employees"] == 1
+        assert stats["cost_total"] == pytest.approx(0.1)
+        assert stats["cost_avg"] == pytest.approx(0.1)
+        assert stats["prompt_tokens"] == 10
+        assert stats["completion_tokens"] == 5
+        assert stats["by_day"][0]["date"] == item["created_at"][:10]
+        assert stats["by_employee"][0]["questions"] == 1
+        assert client.get("/orders/api/statistics", params={"month": month}).status_code == 200
+
+    def test_statistics_rejects_bad_month(self, orders_env):
+        client, _, _ = orders_env
+        login(client, "head", "headpass")
+        assert client.get("/orders/api/stats", params={"month": "2026-13"}).status_code == 400
+        assert client.get("/orders/api/stats", params={"month": "декабрь"}).status_code == 400
+
+    def test_history_still_requires_curate(self, orders_env):
+        client, _, _ = orders_env
+        # У медсестры нет orders.read — 403; у врача без гранта тоже.
+        login(client, "plain", "plainpass")
+        assert client.get("/orders/api/history").status_code == 403
+        assert client.get("/orders/api/stats").status_code == 403
+        assert client.post(
+            "/orders/api/history/1/comments", json={"text": "Текст"}
+        ).status_code == 403

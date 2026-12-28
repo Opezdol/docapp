@@ -33,12 +33,13 @@ def make_employee(**overrides):
     return Employee(**base)
 
 
-def test_people_migration_v1_to_v2_keeps_rows(tmp_path):
-    """Старая база сотрудников: колонка активности добавляется, строки на месте.
+def test_people_migration_v1_to_v3_keeps_rows(tmp_path):
+    """Старая база сотрудников: активность и гранты добавляются, строки на месте.
 
-    Файл v1 не имеет `active`; при открытии миграция добавляет колонку, а
-    существующие сотрудники считаются работающими. Пересборки таблицы нет —
-    на `employees` висят внешние ключи четырёх модулей.
+    Файл v1 не имеет `active` и таблицы грантов; при открытии миграции
+    добавляют колонку и `employee_grants` (ADR-0047), а существующие
+    сотрудники считаются работающими. Пересборки таблицы нет — на `employees`
+    висят внешние ключи четырёх модулей.
     """
     from docapp.core.db import SCHEMA_TABLE, connect, init_version_table
 
@@ -80,7 +81,7 @@ def test_people_migration_v1_to_v2_keeps_rows(tmp_path):
         ).fetchone()[0]
     finally:
         conn.close()
-    assert version == 2
+    assert version == 3
 
 
 def make_anesthesia(**overrides):

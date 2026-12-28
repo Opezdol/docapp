@@ -4,8 +4,8 @@
 
 - роутеры модулей: `access.require(request, access.NEEDS_MANAGE)` для API и
   `access.ensure(user, ...)` там, где пользователь уже получен для страницы;
-- меню: `menu_for(role)` — раздел виден, если у роли есть хотя бы одно
-  разрешение своего модуля;
+- меню: `menu_for(user)` — раздел виден, если у пользователя (роль ∪ гранты)
+  есть хотя бы одно разрешение своего модуля;
 - тесты: таблица проверяется целиком, без HTTP.
 
 Разрешение называется `<модуль>.<действие>`. Разрешений два вида: «что видно»
@@ -58,6 +58,8 @@ WIKI_SETTINGS = "wiki.settings"
 
 #: «Приказы»: поиск и вопросы по корпусу (ADR-0043).
 ORDERS_READ = "orders.read"
+#: «Приказы»: история ответов, комментарии и статистика (ADR-0047).
+ORDERS_CURATE = "orders.curate"
 #: «Приказы»: перечитать корпус из файлов — только заведующий.
 ORDERS_MANAGE = "orders.manage"
 
@@ -107,7 +109,6 @@ ALLOWED: dict[str, frozenset[str]] = {
             DUTY_EDIT_OWN,
             SCALES_USE,
             SIGNATURES_OWN,
-            ORDERS_READ,
         }
     ),
     NURSE: frozenset(
@@ -146,6 +147,7 @@ ALLOWED: dict[str, frozenset[str]] = {
             WIKI_CURATE,
             WIKI_SETTINGS,
             ORDERS_READ,
+            ORDERS_CURATE,
             ORDERS_MANAGE,
             NEEDS_VIEW_ALL,
             NEEDS_MANAGE,
@@ -166,6 +168,7 @@ ALLOWED: dict[str, frozenset[str]] = {
             DUTY_EDIT_OWN,
             SCALES_USE,
             ORDERS_READ,
+            ORDERS_CURATE,
         }
     ),
 }
@@ -221,25 +224,44 @@ class NotAuthenticated(ValueError):
 # ── проверка прав ────────────────────────────────────────────────────
 
 
-def permissions(role: str) -> frozenset[str]:
-    """Разрешения роли; неизвестная роль — пустое множество."""
-    return ALLOWED.get(role, frozenset())
+def _permission_holder(role_or_user: str | Employee) -> frozenset[str]:
+    """Права роли и грантов пользователя (ADR-0047).
+
+    Строка роли остаётся допустимой там, где кроме роли ничего нет: словари
+    и проверка самой таблицы прав. Для вошедшего сотрудника объединяем его
+    роль с выданными грантами (`employee_grants`), поэтому снятие гранта
+    отзывает доступ сразу — права считаются по свежей карточке на каждом входе.
+    """
+    role = role_or_user if isinstance(role_or_user, str) else role_or_user.role
+    granted = ALLOWED.get(role, frozenset())
+    if isinstance(role_or_user, str):
+        return granted
+    for grant in getattr(role_or_user, "grants", ()) or ():
+        granted = granted | ALLOWED.get(grant, frozenset())
+    return granted
 
 
-def has(role: str, *permissions_: str) -> bool:
-    """Есть ли у роли хотя бы одно из разрешений (правило «или»)."""
+def permissions(role: str | Employee) -> frozenset[str]:
+    """Разрешения роли или пользователя (роль ∪ гранты); неизвестная — пусто."""
+    return _permission_holder(role)
+
+
+def has(role: str | Employee, *permissions_: str) -> bool:
+    """Есть ли у роли/пользователя хотя бы одно из прав (правило «или»)."""
     granted = permissions(role)
     return any(permission in granted for permission in permissions_)
 
 
-def has_module(role: str, module: str) -> bool:
-    """Есть ли у роли хоть какое-то разрешение модуля (для меню)."""
+def has_module(role: str | Employee, module: str) -> bool:
+    """Есть ли у роли/пользователя хоть какое-то разрешение модуля (для меню)."""
     prefix = f"{module}."
-    return any(permission.startswith(prefix) for permission in permissions(role))
+    return any(
+        permission.startswith(prefix) for permission in permissions(role)
+    )
 
 
-def menu_for(role: str) -> list[MenuItem]:
-    """Пункты меню, доступные роли."""
+def menu_for(role: str | Employee) -> list[MenuItem]:
+    """Пункты меню, доступные роли или пользователю с его грантами."""
     return [item for item in MENU if has_module(role, item.module)]
 
 
@@ -264,7 +286,7 @@ def current_user(request: Request) -> Employee | None:
 
 def ensure(user: Employee, *permissions_: str, message: str = "Недостаточно прав") -> Employee:
     """Проверить права уже полученного пользователя; иначе AccessDenied."""
-    if not has(user.role, *permissions_):
+    if not has(user, *permissions_):
         raise AccessDenied(message)
     return user
 

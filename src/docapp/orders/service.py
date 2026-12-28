@@ -16,8 +16,10 @@ from typing import Any, Protocol
 import yaml
 
 from docapp.orders.config import OrdersConfig
+from docapp.orders.analytics import month_bounds, month_key, summarize
 from docapp.orders.models import Order, Page, SearchDoc, Topic
 from docapp.orders.search import BM25Index, search_tokens
+from docapp.orders.store import OrdersStore
 from docapp.orders.verify import parse_reference, verify_citations
 
 logger = logging.getLogger(__name__)
@@ -477,9 +479,20 @@ def _excerpt(text: str, query: str, limit: int) -> str:
 class OrdersService:
     """Владеет индексом в памяти и обращается к LLM только по найденным фрагментам."""
 
-    def __init__(self, config: OrdersConfig, llm: AnswerLLM | None = None) -> None:
+    def __init__(
+        self,
+        config: OrdersConfig,
+        llm: AnswerLLM | None = None,
+        store: OrdersStore | None = None,
+        employees: Any | None = None,
+    ) -> None:
         self._config = config
         self._llm = llm
+        # Журнал ответов и комментариев (ADR-0047). В приложении всегда есть;
+        # в модульных тестах поиска его можно не подключать.
+        self._store = store
+        # Справочник сотрудников для имён в истории и статистике (people).
+        self._employees = employees
         self._lock = threading.RLock()
         # Один LLM-клиент хранит usage в атрибутах; ответы «Приказов»
         # сериализуем, чтобы два параллельных вопроса не перепутали стоимость.
@@ -585,6 +598,164 @@ class OrdersService:
             return None
         path = _under(self._snapshot.root, order.pdf_path)
         return path if path is not None and path.is_file() else None
+
+    # ── журнал ответов, история, комментарии, статистика (ADR-0047) ──
+
+    def _employee_name(self, employee_id: int) -> str:
+        """ФИО сотрудника для истории/статистики; без справочника — id."""
+        if self._employees is not None:
+            lookup = getattr(self._employees, "get_by_id", None)
+            if lookup is not None:
+                try:
+                    employee = lookup(int(employee_id))
+                except Exception:  # noqa: BLE001 — имя не должно ломать историю
+                    logger.exception("Не удалось прочитать сотрудника %s", employee_id)
+                    employee = None
+                if employee is not None:
+                    return getattr(employee, "full_name", str(employee))
+        return f"Сотрудник #{employee_id}"
+
+    def staff(self) -> list[dict]:
+        """Сотрудники для фильтра истории (включая уволенных, если они есть)."""
+        if self._employees is None:
+            return []
+        list_all = getattr(self._employees, "list_all", None)
+        if list_all is None:
+            return []
+        result: list[dict] = []
+        for employee in list_all():
+            result.append(
+                {
+                    "id": employee.id,
+                    "name": employee.full_name,
+                    "login": employee.login,
+                    "active": bool(employee.active),
+                }
+            )
+        return result
+
+    def _comment_view(self, comment: dict) -> dict:
+        same = dict(comment)
+        same["employee"] = self._employee_name(int(comment["employee_id"]))
+        same["employee_name"] = same["employee"]
+        return same
+
+    def _answer_view(
+        self, row: dict, comments: list[dict] | None = None
+    ) -> dict:
+        """Строка БД → карточка истории для интерфейса."""
+        view = dict(row)
+        view["in_corpus"] = bool(row.get("in_corpus"))
+        view["defect"] = bool(row.get("defect"))
+        view["employee"] = self._employee_name(int(row["employee_id"]))
+        view["employee_name"] = view["employee"]
+        try:
+            citations = json.loads(row.get("citations_json") or "[]")
+        except (TypeError, ValueError):
+            citations = []
+        view["citations"] = citations if isinstance(citations, list) else []
+        if comments is not None:
+            view["comments"] = [self._comment_view(comment) for comment in comments]
+            view["comment_count"] = len(comments)
+            marked = [comment.get("mark") for comment in comments if comment.get("mark")]
+            view["last_mark"] = marked[-1] if marked else None
+        else:
+            view.setdefault("comment_count", 0)
+            view.setdefault("last_mark", None)
+            view.setdefault("comments", [])
+        return view
+
+    def answer(self, answer_id: int) -> dict | None:
+        """Один ответ с комментариями (для API истории)."""
+        if self._store is None:
+            return None
+        row = self._store.get_answer(int(answer_id))
+        if row is None:
+            return None
+        comments = self._store.list_comments_for([int(answer_id)]).get(
+            int(answer_id), []
+        )
+        return self._answer_view(row, comments)
+
+    def history(
+        self,
+        *,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        employee_id: int | None = None,
+        has_comments: bool = False,
+        mark: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict:
+        """Последние ответы (по умолчанию 50) с фильтрами и комментариями."""
+        limit = max(1, min(int(limit or 50), 200))
+        offset = max(0, int(offset or 0))
+        if self._store is None:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+        rows = self._store.list_history(
+            date_from=date_from,
+            date_to=date_to,
+            employee_id=employee_id,
+            has_comments=has_comments,
+            mark=mark,
+            limit=limit,
+            offset=offset,
+        )
+        comments = self._store.list_comments_for([int(row["id"]) for row in rows])
+        items = [
+            self._answer_view(row, comments.get(int(row["id"]), [])) for row in rows
+        ]
+        total = self._store.count_history(
+            date_from=date_from,
+            date_to=date_to,
+            employee_id=employee_id,
+            has_comments=has_comments,
+            mark=mark,
+        )
+        return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+    def add_comment(
+        self,
+        answer_id: int,
+        employee_id: int,
+        text: str,
+        mark: str | None = None,
+    ) -> dict:
+        """Добавить комментарий редактора к ответу и вернуть его."""
+        if self._store is None:
+            raise RuntimeError("Хранилище «Приказов» не подключено")
+        comment_id = self._store.add_comment(
+            int(answer_id), int(employee_id), text, mark
+        )
+        comments = self._store.list_comments_for([int(answer_id)]).get(
+            int(answer_id), []
+        )
+        for comment in comments:
+            if int(comment["id"]) == comment_id:
+                return self._comment_view(comment)
+        raise RuntimeError("Комментарий записан, но не найден")
+
+    def statistics(
+        self, month: str | None = None, *, now: datetime | None = None
+    ) -> dict:
+        """Статистика за календарный месяц (по умолчанию текущий)."""
+        key = month_key(month, now)
+        if self._store is None:
+            return summarize([], {}, month=key, employee_name=self._employee_name)
+        first_day, last_day, _ = month_bounds(key)
+        answers = self._store.list_history(
+            date_from=first_day, date_to=last_day, limit=None
+        )
+        comments = self._store.list_comments_for(
+            [int(row["id"]) for row in answers]
+        )
+        return summarize(
+            answers,
+            comments,
+            month=key,
+            employee_name=self._employee_name,
+        )
 
     def _pages(self, snapshot: Snapshot, order: Order) -> tuple[Page, ...]:
         with snapshot.lock:
@@ -896,8 +1067,75 @@ class OrdersService:
             "latency_ms": int((time.perf_counter() - started) * 1000),
         }
 
-    async def ask(self, question: str) -> dict:
-        """Найти фрагменты, спросить LLM и проверить каждую цитату кодом."""
+    @staticmethod
+    def _as_int(value: object) -> int | None:
+        if value is None:
+            return None
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+
+    @staticmethod
+    def _as_float(value: object) -> float | None:
+        if value is None:
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _record_answer(
+        self,
+        *,
+        employee_id: int | None,
+        question: str,
+        answer: str,
+        in_corpus: bool,
+        defect: bool = False,
+        error: str | None = None,
+        raw_usage: dict | None = None,
+        token_usage: dict | None = None,
+        latency_ms: int | None = None,
+        items: list[dict] | None = None,
+    ) -> int | None:
+        """Записать ответ в журнал; сбой записи не должен ломать ответ (ADR-0047).
+
+        Стоимость берётся только из `usage.cost` RouterAI; если поля нет —
+        NULL, а не ноль (ноль мы бы посчитали бесплатным ответом).
+        """
+        if self._store is None:
+            return None
+        raw = raw_usage if isinstance(raw_usage, dict) else {}
+        tokens = token_usage if isinstance(token_usage, dict) else {}
+        prompt_tokens = self._as_int(tokens.get("prompt_tokens"))
+        if prompt_tokens is None:
+            prompt_tokens = self._as_int(raw.get("prompt_tokens"))
+        completion_tokens = self._as_int(tokens.get("completion_tokens"))
+        if completion_tokens is None:
+            completion_tokens = self._as_int(raw.get("completion_tokens"))
+        try:
+            return self._store.record_answer(
+                employee_id=int(employee_id or 0),
+                question=question,
+                answer=answer,
+                in_corpus=bool(in_corpus),
+                model=self._config.llm_model,
+                provider=self._config.llm_provider,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                cost_rub=self._as_float(raw.get("cost")),
+                latency_ms=latency_ms,
+                citations_json=json.dumps(items or [], ensure_ascii=False),
+                defect=bool(defect),
+                error=error,
+            )
+        except Exception:  # noqa: BLE001 — журнал не должен ронять /ask
+            logger.exception("Не удалось записать ответ «Приказов» в журнал")
+            return None
+
+    async def ask(self, question: str, employee_id: int | None = None) -> dict:
+        """Найти фрагменты, спросить LLM, проверить цитаты и записать ответ."""
         question = str(question or "").strip()
         if not question:
             raise ValueError("Пустой вопрос")
@@ -905,11 +1143,30 @@ class OrdersService:
         snapshot = self._snapshot
         hits = self.search(question, only_active=True, limit=self._config.top_k)
         if not hits:
-            return self._empty_answer(question, started, [])
+            result = self._empty_answer(question, started, [])
+            self._record_answer(
+                employee_id=employee_id,
+                question=question,
+                answer=result["ответ"],
+                in_corpus=False,
+                latency_ms=result["latency_ms"],
+                items=[],
+            )
+            return result
         hits = self._context_hits(question, snapshot, hits)
         found = self._found(hits)
         if self._llm is None:
-            raise OrdersAnswerError("LLM-клиент не настроен")
+            error = "LLM-клиент не настроен"
+            self._record_answer(
+                employee_id=employee_id,
+                question=question,
+                answer="",
+                in_corpus=False,
+                error=error,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                items=[],
+            )
+            raise OrdersAnswerError(error)
 
         parts: list[str] = []
         for hit in hits:
@@ -934,6 +1191,8 @@ class OrdersService:
                 + "\n\n".join(parts),
             }
         ]
+        raw_usage: dict | None = None
+        token_usage: dict | None = None
         try:
             async with self._answer_lock:
                 content = await self._llm.complete_chat(
@@ -944,12 +1203,36 @@ class OrdersService:
                     timeout=30.0,
                     provider=self._config.llm_provider,
                 )
-                usage = getattr(self._llm, "last_raw_usage", None) or getattr(
-                    self._llm, "last_usage", None
-                )
+                raw_usage = getattr(self._llm, "last_raw_usage", None)
+                token_usage = getattr(self._llm, "last_usage", None)
         except Exception as exc:  # noqa: BLE001 — HTTP/JSON ошибки клиента
+            self._record_answer(
+                employee_id=employee_id,
+                question=question,
+                answer="",
+                in_corpus=False,
+                error=str(exc) or "Не удалось получить ответ сервиса ИИ",
+                raw_usage=raw_usage,
+                token_usage=token_usage,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                items=[],
+            )
             raise OrdersAnswerError("Не удалось получить ответ сервиса ИИ") from exc
-        data = _parse_json_answer(content)
+        try:
+            data = _parse_json_answer(content)
+        except OrdersAnswerError as exc:
+            self._record_answer(
+                employee_id=employee_id,
+                question=question,
+                answer="",
+                in_corpus=False,
+                error=str(exc),
+                raw_usage=raw_usage,
+                token_usage=token_usage,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+                items=[],
+            )
+            raise
         in_corpus = _truthy(data.get("в_корпусе"))
         answer = str(data.get("ответ") or "").strip()
         raw_items = data.get("пункты") or []
@@ -966,9 +1249,11 @@ class OrdersService:
         )
         bad = len(items) - ok
         defect = bool(in_corpus and ok == 0)
+        usage = raw_usage or token_usage
         if isinstance(usage, dict):
             usage = dict(usage)
-        return {
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        result = {
             "вопрос": question,
             "в_корпусе": bool(in_corpus),
             "ответ": answer,
@@ -984,6 +1269,18 @@ class OrdersService:
             ),
             "найдено": found,
             "usage": usage,
-            "latency_ms": int((time.perf_counter() - started) * 1000),
+            "latency_ms": latency_ms,
             "модель": self._config.llm_model,
         }
+        self._record_answer(
+            employee_id=employee_id,
+            question=question,
+            answer=answer,
+            in_corpus=bool(in_corpus),
+            defect=defect,
+            raw_usage=raw_usage,
+            token_usage=token_usage,
+            latency_ms=latency_ms,
+            items=items,
+        )
+        return result

@@ -72,11 +72,14 @@ class TestPermissionsTable:
             (DOCTOR, access.INVENTORY_VIEW, False),
             (DOCTOR, access.INVENTORY_MANAGE, False),
             (EDITOR, access.INVENTORY_VIEW, False),
-            # «Приказы» (ADR-0043): читают врач, заведующий и редактор;
-            # обновлять базу может только заведующий.
-            (DOCTOR, access.ORDERS_READ, True),
+            # «Приказы» (ADR-0043, ADR-0047): врачу чтение больше не дано —
+            # только заведующему и редактору; врачу доступ даёт грант «Редактор».
+            (DOCTOR, access.ORDERS_READ, False),
             (EDITOR, access.ORDERS_READ, True),
             (HEAD, access.ORDERS_READ, True),
+            (DOCTOR, access.ORDERS_CURATE, False),
+            (EDITOR, access.ORDERS_CURATE, True),
+            (HEAD, access.ORDERS_CURATE, True),
             (HEAD, access.ORDERS_MANAGE, True),
             (DOCTOR, access.ORDERS_MANAGE, False),
             (EDITOR, access.ORDERS_MANAGE, False),
@@ -120,7 +123,65 @@ class TestPermissionsTable:
         doctor = access.permissions(DOCTOR)
         editor = access.permissions(EDITOR)
         assert doctor - editor == frozenset({access.SIGNATURES_OWN})
-        assert editor - doctor == frozenset({access.WIKI_READ, access.WIKI_CURATE})
+        assert editor - doctor == frozenset(
+            {
+                access.WIKI_READ,
+                access.WIKI_CURATE,
+                access.ORDERS_READ,
+                access.ORDERS_CURATE,
+            }
+        )
+
+    def test_doctor_lost_orders_read(self):
+        """ADR-0047: врач без гранта в «Приказы» больше не входит."""
+        assert access.has(DOCTOR, access.ORDERS_READ) is False
+        assert access.has(DOCTOR, access.ORDERS_CURATE) is False
+
+    def test_editor_grant_adds_editor_permissions_without_changing_role(self):
+        """Грант «Редактор» — это роль врача ∪ права редактора (ADR-0047)."""
+        doctor = Employee(
+            last_name="Тестов",
+            first_name="Врач",
+            role=DOCTOR,
+            id=50,
+            grants=("editor",),
+        )
+        assert access.permissions(doctor) == (
+            access.ALLOWED[DOCTOR] | access.ALLOWED[EDITOR]
+        )
+        for permission in (
+            access.ORDERS_READ,
+            access.ORDERS_CURATE,
+            access.WIKI_READ,
+            access.WIKI_CURATE,
+            access.RECORDS_EDIT,
+            access.SIGNATURES_OWN,
+        ):
+            assert access.has(doctor, permission), permission
+        assert access.has_module(doctor, "orders") is True
+        assert "Приказы" in [item.label for item in access.menu_for(doctor)]
+        assert access.ensure(doctor, access.ORDERS_CURATE) is doctor
+
+    def test_grant_does_not_change_other_roles_or_add_manage(self):
+        nurse = Employee(
+            last_name="Тестова",
+            first_name="Сестра",
+            role=NURSE,
+            id=51,
+            grants=("editor",),
+        )
+        assert access.has(nurse, access.ORDERS_READ) is True
+        assert access.has(nurse, access.ORDERS_CURATE) is True
+        assert access.has(nurse, access.ORDERS_MANAGE) is False
+        assert access.has(nurse, access.ADMIN_STAFF) is False
+        assert access.has(nurse, access.NEEDS_EDIT_OWN) is True
+
+    def test_without_grant_doctor_has_no_orders_menu(self):
+        doctor = Employee(last_name="Тестов", first_name="Врач", role=DOCTOR, id=52)
+        assert access.has_module(doctor, "orders") is False
+        assert "Приказы" not in [item.label for item in access.menu_for(doctor)]
+        with pytest.raises(access.AccessDenied):
+            access.ensure(doctor, access.ORDERS_READ)
 
     def test_chat_is_only_for_head_and_editor(self):
         """«Чат» до доработки — только у заведующего и редактора (12.09.2026)."""
@@ -148,7 +209,7 @@ class TestMenu:
         [
             # «Распределение» — раздел заведующего (ADR-0024); «Чат» до доработки
             # виден только заведующему и редактору (12.09.2026).
-            (DOCTOR, ["Анестезии", "Шкалы", "Приказы", "Дежурства"]),
+            (DOCTOR, ["Анестезии", "Шкалы", "Дежурства"]),
             (NURSE, ["Анестезии", "Потребности", "Инвентаризация"]),
             (HEAD_NURSE, ["Анестезии", "Потребности", "Инвентаризация", "Панель"]),  # вкладка «Препараты», ADR-0040
             (

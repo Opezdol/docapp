@@ -52,6 +52,29 @@
 </div>
 
 <div class="card">
+  <h2>Грант «Редактор»</h2>
+  {% if employee.login %}
+  <form method="post" action="/admin/employee/{{ employee.id }}/editor" class="admin-grant-form">
+    <label class="admin-switch">
+      <input type="checkbox" name="editor" value="1" {% if has_editor %}checked{% endif %}>
+      <span>Редактор</span>
+    </label>
+    <button type="submit" class="btn">Сохранить грант</button>
+  </form>
+  <p class="hint">
+    Грант добавляет права редактора к правам роли: открывает «Приказы», историю,
+    комментарии, статистику и раздел «Чат». Роль и врачебные права не меняются;
+    снятая галочка отзывает доступ сразу.
+  </p>
+  {% else %}
+  <p class="empty">
+    У сотрудника нет логина, поэтому грант «Редактор» не даст входа. Сначала
+    задайте логин в карточке выше и сохраните её.
+  </p>
+  {% endif %}
+</div>
+
+<div class="card">
   <h2>Учётная запись</h2>
   {% if employee.login %}
   <form method="post" action="/admin/employee/{{ employee.id }}/password"

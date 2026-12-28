@@ -18,8 +18,9 @@ from datetime import datetime
 from pathlib import Path
 
 from docapp.ai.llm import LLMClient
+from docapp.core import access
 from docapp.ai.vision import VisionClient
-from docapp.domain.employee import EDITOR, HEAD, NURSE
+from docapp.domain.employee import EDITOR, HEAD, NURSE, Employee
 from docapp.wiki import ocr
 from docapp.wiki.markdown import render_plain, split_sections, title_of
 from docapp.wiki.search import WikiSearch
@@ -191,8 +192,8 @@ class WikiService:
 
     # ── вопрос-ответ ──────────────────────────────────────────────────
 
-    def _require_access(self, role: str) -> None:
-        if role == NURSE:
+    def _require_access(self, role: "str | Employee") -> None:
+        if not access.has(role, access.WIKI_READ):
             raise WikiForbidden("Медсёстрам доступ закрыт")
 
     async def ask(
@@ -200,7 +201,7 @@ class WikiService:
         employee_id: int,
         conversation_id: str,
         question: str,
-        role: str = "",
+        role: "str | Employee" = "",
         history: list[dict] | None = None,
     ) -> AsyncIterator[dict]:
         """Ответить на вопрос: поиск секций, стриминг ответа, сохранение диалога.
@@ -302,11 +303,11 @@ class WikiService:
 
     # ── источники ─────────────────────────────────────────────────────
 
-    def _require_curator(self, role: str) -> None:
-        if role not in CURATOR_ROLES:
+    def _require_curator(self, role: "str | Employee") -> None:
+        if not access.has(role, access.WIKI_CURATE):
             raise WikiForbidden("Доступно заведующему или редактору")
 
-    def add_source(self, uploaded_by: int, role: str, filename: str, data: bytes) -> dict:
+    def add_source(self, uploaded_by: int, role: "str | Employee", filename: str, data: bytes) -> dict:
         """Принять PDF: файл — в хранилище, метаданные — в БД (ADR-0020)."""
         self._require_curator(role)
         from pathlib import Path
@@ -397,7 +398,7 @@ class WikiService:
         except Exception as exc:  # noqa: BLE001 — статус сохраняется для UI
             self.store.set_ocr_status(source_id, "error", str(exc))
 
-    def delete_source(self, source_id: int, role: str) -> None:
+    def delete_source(self, source_id: int, role: "str | Employee") -> None:
         """Удалить источник: запись и файл в хранилище.
 
         Файл убирается только тогда, когда на него больше не ссылается ни одна
@@ -483,7 +484,7 @@ class WikiService:
     def save_article(
         self,
         user_id: int,
-        role: str,
+        role: "str | Employee",
         article_id: int | None,
         body_md: str,
         change_note: str = "",
@@ -520,7 +521,7 @@ class WikiService:
                 self.store.add_link(article_id, int(sid), str(link.get("anchor") or ""))
         return self.article(article_id)
 
-    def publish(self, user_id: int, role: str, article_id: int) -> dict:
+    def publish(self, user_id: int, role: "str | Employee", article_id: int) -> dict:
         self._require_curator(role)
         cur = self.store.current_revision(article_id)
         if cur is None:
@@ -530,7 +531,7 @@ class WikiService:
         self._reload_index()
         return self.article(article_id)
 
-    def unpublish(self, user_id: int, role: str, article_id: int) -> dict:
+    def unpublish(self, user_id: int, role: "str | Employee", article_id: int) -> dict:
         self._require_curator(role)
         row = self.store.get_article(article_id)
         if row is None:
@@ -540,7 +541,7 @@ class WikiService:
         self._reload_index()
         return self.article(article_id)
 
-    def delete_article(self, user_id: int, role: str, article_id: int) -> None:
+    def delete_article(self, user_id: int, role: "str | Employee", article_id: int) -> None:
         self._require_curator(role)
         if self.store.get_article(article_id) is None:
             raise ValueError("Статья не найдена")

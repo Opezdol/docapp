@@ -79,10 +79,12 @@ class TestModuleContract:
         assert distribution.schema is None
         assert distribution.router is not None
 
-    def test_orders_has_no_schema(self):
-        """«Приказы» читают файлы: своей таблицы и миграций у них нет."""
+    def test_orders_has_answers_schema(self):
+        """«Приказы» читают корпус файлами, а ответы хранят в своей схеме (ADR-0047)."""
         orders = next(module for module in MODULES if module.name == "orders")
-        assert orders.schema is None
+        assert orders.schema is not None
+        assert orders.schema.module == "orders"
+        assert orders.schema.version == 1
         assert orders.router is not None
 
     def test_app_modules_have_container_and_router(self):
@@ -99,11 +101,12 @@ class TestModuleContract:
         """Версии схем модулей в единой БД (ADR-0016)."""
         versions = {module.name: module.schema.version for module in MODULES if module.schema}
         assert versions == {
-            "people": 2,
+            "people": 3,
             "admin": 1,
             "signatures": 1,
             "records": 4,
             "wiki": 2,
+            "orders": 1,
             "needs": 3,
             "duty": 1,
             "inventory": 2,
@@ -119,6 +122,7 @@ class TestModuleContract:
             "signatures",
             "records",
             "wiki",
+            "orders",
             "needs",
             "duty",
             "inventory",

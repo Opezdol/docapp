@@ -121,7 +121,7 @@ def create_app(
     ):
         """Страница «Мои данные»: одна сборка контекста для показа и ошибки."""
         switch = sections.switch_of(request)
-        can_sign = access.has(user.role, access.SIGNATURES_OWN) and (
+        can_sign = access.has(user, access.SIGNATURES_OWN) and (
             switch is None or switch.is_enabled("signatures")
         )
         return TEMPLATES.TemplateResponse(
